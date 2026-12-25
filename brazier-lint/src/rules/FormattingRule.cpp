@@ -1,0 +1,593 @@
+/**
+ * Copyright (c) 2026 Kirill Sergeev, Nikolay Sugonyako, Andrey Agarkov, Hlib Safiannikov.
+ * SPDX-License-Identifier: LGPL-3.0-or-later
+ *
+ * This source code is licensed under the LGPL license found in the
+ * LICENSE file in the root directory of this source tree.
+ */
+
+#include "FormattingRule.hpp"
+
+#include <algorithm>
+#include <set>
+#include <utility>
+
+namespace brazier_lint {
+
+    namespace {
+
+        using Index = std::size_t;
+        using Text = std::string_view;
+
+        constexpr Index NONE = Text::npos;
+
+        unsigned offset(CXSourceLocation location) {
+            unsigned result{};
+
+            clang_getExpansionLocation(location, nullptr, nullptr, nullptr, &result);
+
+            return result;
+        }
+
+        std::vector<CXCursor> children(CXCursor node) {
+            std::vector<CXCursor> result;
+
+            clang_visitChildren(node, [](CXCursor child, CXCursor, CXClientData data) {
+                static_cast<std::vector<CXCursor>*>(data)->push_back(child);
+
+                return CXChildVisit_Continue;
+            }, &result);
+
+            return result;
+        }
+
+        bool one_of(Text word, std::initializer_list<Text> values) {
+            return std::find(values.begin(), values.end(), word) != values.end();
+        }
+
+        bool function(CXCursorKind kind) {
+            return kind == CXCursor_FunctionDecl || kind == CXCursor_CXXMethod || kind == CXCursor_Constructor
+                || kind == CXCursor_Destructor || kind == CXCursor_FunctionTemplate || kind == CXCursor_ConversionFunction;
+        }
+
+        bool record(CXCursorKind kind) {
+            return kind == CXCursor_ClassDecl || kind == CXCursor_StructDecl || kind == CXCursor_EnumDecl
+                || kind == CXCursor_UnionDecl || kind == CXCursor_ClassTemplate || kind == CXCursor_ClassTemplatePartialSpecialization;
+        }
+
+        bool binary(Text word) {
+            return one_of(word, { "+", "-", "*", "/", "%", "&", "|", "^", "<<", ">>", "&&", "||", "==", "!=", "<", ">", "<=", ">=", "<=>",
+                                  "=", "+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", "<<=", ">>=", "and", "or", "xor" });
+        }
+
+        struct Region {
+            Index first;
+            Index last;
+        };
+
+        class Layout {
+        private:
+            const SourceContext& source_;
+            const std::vector<Token>& tokens_;
+            Diagnostics& findings_;
+
+            std::vector<Index> mate_;
+            std::vector<Index> parent_;
+            std::vector<bool> ignored_;
+            std::vector<bool> block_;
+            std::vector<bool> initializer_;
+            std::vector<bool> lists_;
+            std::vector<bool> operators_;
+            std::vector<bool> pointers_;
+            std::set<std::pair<Index, Text>> issued_;
+            std::vector<Region> statements_;
+            std::vector<std::pair<CXCursor, Index>> bodies_;
+
+            Text word(Index i) const {
+                return i < tokens_.size() ? tokens_[i].text : Text{};
+            }
+
+            unsigned line(Index i) const {
+                return i < tokens_.size() ? tokens_[i].pos.line : 0;
+            }
+
+            Index end_line(Index i) const {
+                return line(i) + std::count(word(i).begin(), word(i).end(), '\n');
+            }
+
+            Index column(Index i) const {
+                const auto p = tokens_[i].pos;
+                const auto bom = p.line == 1 && source_.bytes().starts_with("\xEF\xBB\xBF") ? 3u : 0u;
+
+                return 1 + SourceContext::visualWidth(source_.line(p.line).substr(0, p.column - 1 - bom));
+            }
+
+            Index indent(Index i) const {
+                const auto text = source_.line(line(i));
+
+                return SourceContext::visualWidth(text.substr(0, text.find_first_not_of(" \t")));
+            }
+
+            bool leading(Index i) const {
+                return i < tokens_.size() && column(i) == indent(i) + 1;
+            }
+
+            Index index(unsigned byte) const {
+                const auto it = std::lower_bound(tokens_.begin(), tokens_.end(), byte, [](const Token& token, unsigned pos) {
+                    return token.pos.offset < pos;
+                });
+
+                return static_cast<Index>(it - tokens_.begin());
+            }
+
+            Region range(CXCursor node) const {
+                const auto extent = clang_getCursorExtent(node);
+
+                return { index(offset(clang_getRangeStart(extent))), index(offset(clang_getRangeEnd(extent))) };
+            }
+
+            Text gap(Index right) const {
+                if (!right || right >= tokens_.size())
+                    return {};
+
+                const auto start = tokens_[right - 1].pos.offset + word(right - 1).size();
+
+                return source_.bytes().substr(start, tokens_[right].pos.offset - start);
+            }
+
+            void error(Index i, Text code, std::string message) {
+                if (i >= tokens_.size() || ignored_[i] || !issued_.emplace(i, code).second)
+                    return;
+
+                findings_.push_back({ source_.path(), line(i), column(i), Severity::Error, std::string(code), std::move(message) });
+            }
+
+            void spacing(Index right, bool space, Text code, Text message) {
+                if (right == 0 || right >= tokens_.size() || ignored_[right - 1] || end_line(right - 1) != line(right))
+                    return;
+
+                const auto between = gap(right);
+
+                if (between.find_first_not_of(" \t") != Text::npos)
+                    return;
+
+                if (space ? between != " " : !between.empty())
+                    error(right, code, std::string(message));
+            }
+
+            void pair_tokens() {
+                std::vector<Index> stack;
+                unsigned directive = 0;
+
+                for (Index i = 0; i < tokens_.size(); ++i) {
+                    const auto text = word(i);
+
+                    if (text == "#" && leading(i))
+                        directive = line(i);
+
+                    if (directive && line(i) > directive) {
+                        while (directive < line(i) && source_.line(directive).ends_with('\\'))
+                            ++directive;
+                    }
+
+                    if (line(i) == directive || ignored_[i]) {
+                        ignored_[i] = true;
+
+                        continue;
+                    }
+
+                    if (!stack.empty() && one_of(text, { ")", "]", "}" })) {
+                        const auto open = stack.back();
+
+                        if ((text == ")" && word(open) == "(") || (text == "]" && word(open) == "[") || (text == "}" && word(open) == "{")) {
+                            mate_[open] = i;
+                            mate_[i] = open;
+
+                            stack.pop_back();
+                        }
+                    }
+
+                    parent_[i] = stack.empty() ? NONE : stack.back();
+
+                    if (one_of(text, { "(", "[", "{" }))
+                        stack.push_back(i);
+                }
+            }
+
+            void aligned(Index i, Index spaces) {
+                if (leading(i) && indent(i) != spaces)
+                    error(i, "BL-INDENT", "Ожидается отступ в " + std::to_string(spaces) + " колонок.");
+            }
+
+            void scope(CXCursor node, Index open) {
+                if (open >= tokens_.size() || word(open) != "{" || mate_[open] == NONE || block_[open])
+                    return;
+
+                block_[open] = true;
+
+                const auto close = mate_[open];
+                const auto base = indent(open);
+
+                if (open && end_line(open - 1) < line(open) && !ignored_[open - 1] && !one_of(word(open - 1), { "{", ";", "}", ":" }))
+                    error(open, "BL-OPEN-BRACE", "Открывающая скобка должна быть на строке объявления.");
+
+                if (open && !one_of(word(open - 1), { "{", ";", "}", ":" }))
+                    spacing(open, true, "BL-BRACE-SPACE", "Перед открывающей скобкой нужен пробел.");
+
+                if (line(close) != line(open))
+                    aligned(close, base);
+
+                const auto blank = [&](unsigned n) { return source_.line(n).find_first_not_of(" \t") == Text::npos; };
+
+                if (node.kind == CXCursor_Namespace) {
+                    const bool multiline = line(close) > line(open) + 1;
+
+                    if (!multiline || !blank(line(open) + 1))
+                        error(open, "BL-NAMESPACE-START", "После открытия namespace нужна пустая строка.");
+
+                    if (!multiline || !blank(line(close) - 1))
+                        error(close, "BL-NAMESPACE-END", "Перед закрытием namespace нужна пустая строка.");
+                }
+                else if (record(node.kind) && line(close) > line(open) + 1) {
+                    if (blank(line(open) + 1))
+                        error(open, "BL-BLOCK-START", "Уберите пустую строку в начале блока.");
+
+                    if (blank(line(close) - 1))
+                        error(close, "BL-BLOCK-END", "Уберите пустую строку в конце блока.");
+                }
+
+                bool in_switch = false;
+
+                for (auto child : children(node)) {
+                    const auto [first, last] = range(child);
+
+                    if (first <= open || first >= close || ignored_[first])
+                        continue;
+
+                    if (child.kind == CXCursor_CaseStmt || child.kind == CXCursor_DefaultStmt)
+                        in_switch = true;
+
+                    if (!in_switch)
+                        aligned(first, child.kind == CXCursor_CXXAccessSpecifier ? base : base + 4);
+
+                    if (node.kind == CXCursor_CompoundStmt && last > first)
+                        statements_.push_back({ first, last });
+                }
+            }
+
+            void declarator(Index begin, Index name) {
+                if (name <= begin || name >= tokens_.size())
+                    return;
+
+                for (auto i = name; i > begin && one_of(word(i - 1), { "*", "&", "&&", "const", "volatile", "..." }); --i) {
+                    if (!one_of(word(i - 1), { "*", "&", "&&" }) || word(i - 2) == "(")
+                        continue;
+
+                    pointers_[i - 1] = true;
+                    spacing(i - 1, false, "BL-POINTER", "Символ указателя или ссылки должен примыкать к типу.");
+
+                    if (!one_of(word(i), { "*", "&", "&&", "...", ")", ",", ">" }))
+                        spacing(i, true, "BL-POINTER", "Между типом и именем нужен пробел.");
+                }
+            }
+
+            void operation(CXCursor node, Index begin, Index end) {
+                const auto args = children(node);
+
+                if (args.size() < 2)
+                    return;
+
+                const auto op = range(args.front()).last;
+
+                if (op > begin && op < end && binary(word(op)))
+                    operators_[op] = true;
+            }
+
+            void argument_list(Index open) {
+                if (open >= tokens_.size() || word(open) != "(" || mate_[open] == NONE)
+                    return;
+
+                lists_[open] = true;
+
+                if (open && !one_of(word(open - 1), { "if", "while", "switch", "for", "catch", "return", "co_return" })) {
+                    if (line(open) != end_line(open - 1))
+                        error(open, "BL-CALL-SPACE", "Не переносите скобку после имени функции.");
+                    else
+                        spacing(open, false, "BL-CALL-SPACE", "Уберите пробел перед списком параметров или аргументов.");
+                }
+            }
+
+            void callable(CXCursor node, Index begin, Index end, Index name) {
+                auto search = node.kind == CXCursor_LambdaExpr ? begin : name;
+
+                if (node.kind == CXCursor_LambdaExpr) {
+                    if (word(begin) != "[" || mate_[begin] == NONE)
+                        return;
+
+                    search = mate_[begin] + 1;
+                }
+                else {
+                    declarator(begin, name);
+                }
+
+                for (auto i = search; i < end && word(i) != "{"; ++i) {
+                    if (word(i) != "(")
+                        continue;
+
+                    if (word(i - 1) == "operator" && word(i + 1) == ")")
+                        continue;
+
+                    argument_list(i);
+
+                    break;
+                }
+
+                for (auto child : children(node)) {
+                    if (child.kind != CXCursor_CompoundStmt)
+                        continue;
+
+                    const auto open = range(child).first;
+
+                    if (open < end && word(open) == "{" && mate_[open] != NONE)
+                        bodies_.emplace_back(child, node.kind == CXCursor_LambdaExpr ? begin : NONE);
+                }
+            }
+
+            void inspect(CXCursor node) {
+                const auto [begin, end] = range(node);
+
+                if (begin >= end || end > tokens_.size() || ignored_[begin])
+                    return;
+
+                const auto name = index(offset(clang_getCursorLocation(node)));
+                const auto kind = node.kind;
+
+                if (kind == CXCursor_CompoundStmt) {
+                    scope(node, begin);
+                }
+                else if (record(kind) || kind == CXCursor_Namespace) {
+                    if (word(end - 1) == "}")
+                        scope(node, mate_[end - 1]);
+                }
+                else if (kind == CXCursor_LambdaExpr || function(kind)) {
+                    callable(node, begin, end, name);
+                }
+                else if (kind == CXCursor_CallExpr) {
+                    if (word(end - 1) == ")" && mate_[end - 1] > begin && mate_[end - 1] != NONE)
+                        argument_list(mate_[end - 1]);
+
+                    if (clang_Cursor_getNumArguments(node) == 2)
+                        operation(node, begin, end);
+                }
+                else if (kind == CXCursor_BinaryOperator || kind == CXCursor_CompoundAssignOperator) {
+                    operation(node, begin, end);
+                }
+                else if (kind == CXCursor_VarDecl || kind == CXCursor_ParmDecl || kind == CXCursor_FieldDecl) {
+                    declarator(begin, name);
+
+                    if (kind == CXCursor_VarDecl)
+                        statements_.push_back({ begin, end });
+                }
+                else if (kind == CXCursor_InitListExpr && word(begin) == "{") {
+                    initializer_[begin] = true;
+                }
+
+                if (clang_isDeclaration(kind) && clang_getCursorSemanticParent(node).kind == CXCursor_TranslationUnit)
+                    aligned(begin, 0);
+            }
+
+            Index anchor(Index op) const {
+                auto i = op;
+
+                while (i > 0) {
+                    const auto prev = word(i - 1);
+
+                    if (one_of(prev, { ";", "{", "(", "[", ",", "return", "co_return", "throw", "=", "+=", "-=", "*=", "/=", "?", ":" }))
+                        break;
+
+                    if (one_of(prev, { ")", "]", "}" }) && mate_[i - 1] < i) {
+                        i = mate_[i - 1];
+                    }
+                    else {
+                        --i;
+                    }
+                }
+
+                return i;
+            }
+
+            void check_operator(Index i) {
+                if (!i || i + 1 >= tokens_.size() || pointers_[i] || word(i - 1) == "operator")
+                    return;
+
+                if (line(i) != end_line(i - 1)) {
+                    const auto first = anchor(i);
+
+                    if (first < i && column(first) != column(i))
+                        error(i, "BL-ALIGN", "Выровняйте оператор по началу выражения, колонка " + std::to_string(column(first)) + ".");
+                }
+                else {
+                    spacing(i, true, "BL-OPERATOR", "Перед бинарным оператором нужен пробел.");
+                }
+
+                if (line(i + 1) != end_line(i)) {
+                    error(i, "BL-OPERATOR-BREAK", "При переносе оператор должен начинать следующую строку.");
+                }
+                else {
+                    spacing(i + 1, true, "BL-OPERATOR", "После бинарного оператора нужен пробел.");
+                }
+            }
+
+            void check_list(Index open) {
+                const auto close = mate_[open];
+
+                for (auto i = open + 1; i <= close; ++i) {
+                    if (line(i) != end_line(i - 1) && !operators_[i] && !operators_[i - 1]) {
+                        error(i, "BL-ARGUMENTS", "Не разрывайте список параметров или аргументов.");
+
+                        return;
+                    }
+
+                    if (mate_[i] > i && mate_[i] < close && (block_[i] || lists_[i]))
+                        i = mate_[i];
+                }
+            }
+
+            void initialization(Index open) {
+                const auto close = mate_[open];
+
+                if (close == NONE || block_[open])
+                    return;
+
+                if (close == open + 1) {
+                    if (!gap(close).empty())
+                        error(open, "BL-INIT", "Пустая инициализация записывается как {}.");
+
+                    return;
+                }
+
+                spacing(open + 1, true, "BL-INIT", "В непустом списке нужен пробел после {.");
+                spacing(close, true, "BL-INIT", "В непустом списке нужен пробел перед }.");
+            }
+
+            void syntax() {
+                for (Index i = 0; i < tokens_.size(); ++i) {
+                    if (ignored_[i])
+                        continue;
+
+                    const auto text = word(i);
+
+                    if (text == ",")
+                        spacing(i + 1, true, "BL-COMMA", "После запятой нужен пробел.");
+
+                    if (one_of(text, { "if", "while", "for", "switch", "catch" }) && word(i + 1) == "(")
+                        spacing(i + 1, true, "BL-KEYWORD", "Между ключевым словом и скобкой нужен пробел.");
+
+                    if (text == "template" && word(i + 1) == "<")
+                        spacing(i + 1, false, "BL-TEMPLATE", "Пишите template< без пробела.");
+
+                    if (text == "=" && !one_of(word(i - 1), { "operator", "[" }) && !one_of(word(i + 1), { "]", "," }))
+                        operators_[i] = true;
+
+                    if (text == "{" && !block_[i] && (initializer_[i] || word(i - 1) == "="))
+                        initialization(i);
+
+                    if (operators_[i])
+                        check_operator(i);
+
+                    if (lists_[i])
+                        check_list(i);
+                }
+            }
+
+            Region expression(Index lambda, Index close) const {
+                Region result{ NONE, NONE };
+
+                for (const auto& region : statements_) {
+                    if (region.first <= lambda && region.last > close && (result.first == NONE || region.first > result.first))
+                        result = region;
+                }
+
+                return result.first == NONE ? Region{ lambda, close + 1 } : result;
+            }
+
+            Index folded_width(Index first, Index last, Index open, Index close) const {
+                auto i = first;
+
+                while (i && end_line(i - 1) == line(first))
+                    --i;
+
+                auto width = column(i) - 1;
+
+                while (last < tokens_.size() && line(last) == end_line(last - 1))
+                    ++last;
+
+                for (const auto begin = i; i < last; ++i) {
+                    if (word(i).find('\n') != Text::npos)
+                        return NONE;
+
+                    if (i > begin) {
+                        const auto between = gap(i);
+
+                        if (between.find_first_not_of(" \t\r\n") != Text::npos)
+                            return NONE;
+
+                        const bool body_space = i == open || i == open + 1 || i == close;
+
+                        if (body_space || !between.empty())
+                            ++width;
+                    }
+
+                    width += SourceContext::visualWidth(word(i));
+                }
+
+                return width;
+            }
+
+            void body(CXCursor compound, Index lambda) {
+                const auto open = range(compound).first;
+                const auto close = mate_[open];
+                const bool is_lambda = lambda != NONE;
+
+                if (open + 1 == close) {
+                    if (!gap(close).empty() && gap(close).find_first_not_of(" \t\r\n") == Text::npos)
+                        error(open, "BL-EMPTY-BODY", "Пустое тело записывается как {}.");
+
+                    return;
+                }
+
+                const bool multiline = line(open) != line(close);
+                const auto nodes = children(compound);
+
+                if (multiline && (!leading(close) || line(open + 1) == line(open)))
+                    error(open, "BL-BODY-LAYOUT", "Начните тело с новой строки и выровняйте закрывающую скобку.");
+
+                if (!is_lambda && source_.path().extension() != ".hpp")
+                    return;
+
+                const auto region = is_lambda ? expression(lambda, close) : Region{ open, close + 1 };
+                const auto width = folded_width(region.first, region.last, open, close);
+                const auto code = is_lambda ? "BL-LAMBDA" : "BL-FUNCTION";
+
+                if (nodes.size() == 1 && width <= 150 && multiline)
+                    error(open, code, "Одна инструкция помещается в одну строку (" + std::to_string(width) + " из 150).");
+
+                if (!multiline && (nodes.size() > 1 || (width != NONE && width > 150)))
+                    error(open, code, "Используйте многострочное тело.");
+
+                if (!multiline) {
+                    spacing(open + 1, true, "BL-BODY-SPACE", "Добавьте пробел после {.");
+                    spacing(close, true, "BL-BODY-SPACE", "Добавьте пробел перед }.");
+                }
+            }
+
+        public:
+            Layout(const SourceContext& source, const std::vector<Token>& tokens, Diagnostics& findings)
+                : source_(source), tokens_(tokens), findings_(findings), mate_(tokens.size(), NONE), parent_(tokens.size(), NONE),
+                  ignored_(tokens.size()), block_(tokens.size()), initializer_(tokens.size()), lists_(tokens.size()),
+                  operators_(tokens.size()), pointers_(tokens.size()) {}
+
+            void run(const std::vector<CXCursor>& nodes) {
+                pair_tokens();
+
+                for (auto node : nodes)
+                    inspect(node);
+
+                syntax();
+
+                for (const auto& [compound, lambda] : bodies_)
+                    body(compound, lambda);
+            }
+        };
+
+    }
+
+    void FormattingRule::collect(CXCursor node) {
+        nodes_.push_back(node);
+    }
+
+    void FormattingRule::check(const SourceContext& source, const std::vector<Token>& tokens, Diagnostics& findings) const {
+        Layout(source, tokens, findings).run(nodes_);
+    }
+
+}

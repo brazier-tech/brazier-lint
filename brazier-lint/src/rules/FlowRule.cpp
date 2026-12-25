@@ -1,0 +1,687 @@
+/**
+ * Copyright (c) 2026 Kirill Sergeev, Nikolay Sugonyako, Andrey Agarkov, Hlib Safiannikov.
+ * SPDX-License-Identifier: LGPL-3.0-or-later
+ *
+ * This source code is licensed under the LGPL license found in the
+ * LICENSE file in the root directory of this source tree.
+ */
+
+#include "brazier_lint/rules/FlowRule.hpp"
+
+#include <clang-c/Index.h>
+
+#include <algorithm>
+#include <cstdio>
+#include <memory>
+#include <set>
+#include <utility>
+
+#include "FormattingRule.hpp"
+#include "NamingRule.hpp"
+
+namespace brazier_lint {
+
+    namespace {
+
+        using Cursor = CXCursor;
+        using Nodes = std::vector<Cursor>;
+
+        Position position(CXSourceLocation location) {
+            Position p;
+
+            clang_getExpansionLocation(location, nullptr, &p.line, &p.column, &p.offset);
+
+            return p;
+        }
+
+        Position start(Cursor node) {
+            return position(clang_getRangeStart(clang_getCursorExtent(node)));
+        }
+
+        Position finish(Cursor node) {
+            return position(clang_getRangeEnd(clang_getCursorExtent(node)));
+        }
+
+        std::string value(CXString data) {
+            const char* text = clang_getCString(data);
+            std::string result = text ? text : "";
+
+            clang_disposeString(data);
+
+            return result;
+        }
+
+        Nodes children(Cursor node) {
+            Nodes result;
+
+            clang_visitChildren(node, [](Cursor item, Cursor, CXClientData data) {
+                static_cast<Nodes*>(data)->push_back(item);
+
+                return CXChildVisit_Continue;
+            }, &result);
+
+            return result;
+        }
+
+        bool control(CXCursorKind kind) {
+            return kind == CXCursor_IfStmt || kind == CXCursor_ForStmt || kind == CXCursor_CXXForRangeStmt
+                || kind == CXCursor_WhileStmt || kind == CXCursor_DoStmt || kind == CXCursor_SwitchStmt || kind == CXCursor_CXXTryStmt;
+        }
+
+        struct Statement {
+            Cursor node;
+            Position first;
+            unsigned last;
+            bool flow{};
+            bool exit{};
+            bool log{};
+            bool assertion{};
+            bool call{};
+            bool pair{};
+        };
+
+        class Flow {
+        private:
+            NamingRule naming_;
+            FormattingRule formatting_;
+            const SourceContext& source_;
+            Diagnostics& results_;
+            std::vector<Token> tokens_;
+            CXFile main_file_{};
+            std::set<unsigned> blocks_;
+            std::set<unsigned> switches_;
+            std::set<unsigned> branches_;
+            std::set<unsigned> comment_lines_;
+
+            std::size_t column(Position pos) const {
+                if (!pos.line || pos.line > source_.lineCount())
+                    return 1;
+
+                auto line = source_.line(pos.line);
+                const auto bom = pos.line == 1 && source_.bytes().starts_with("\xEF\xBB\xBF") ? 3u : 0u;
+
+                return 1 + SourceContext::visualWidth(line.substr(0, pos.column > bom ? pos.column - bom - 1 : 0));
+            }
+
+            void emit(Position pos, std::string code, std::string message, Severity severity = Severity::Error) {
+                results_.push_back({ source_.path(), std::max(1u, pos.line), column(pos), severity, std::move(code), std::move(message) });
+            }
+
+            bool blank(unsigned line) const {
+                return line && line <= source_.lineCount() && !comment_lines_.contains(line)
+                    && source_.line(line).find_first_not_of(" \t") == std::string_view::npos;
+            }
+
+            bool separated(unsigned end, unsigned next) const {
+                for (auto line = end + 1; line < next; ++line)
+                    if (blank(line))
+                        return true;
+
+                return false;
+            }
+
+            std::size_t index(unsigned offset) const {
+                const auto it = std::lower_bound(tokens_.begin(), tokens_.end(), offset, [](const Token& token, unsigned key) {
+                    return token.pos.offset < key;
+                });
+
+                return static_cast<std::size_t>(it - tokens_.begin());
+            }
+
+            std::string_view word(std::size_t i) const {
+                return i < tokens_.size() ? tokens_[i].text : "";
+            }
+
+            std::size_t close_paren(std::size_t i, std::size_t end) const {
+                int depth = 0;
+
+                for (; i < end; ++i) {
+                    if (word(i) == "(")
+                        ++depth;
+
+                    if (word(i) == ")" && --depth == 0)
+                        return i;
+                }
+
+                return end;
+            }
+
+            Statement describe(Cursor node) const {
+                const auto first = start(node);
+
+                const auto begin = index(first.offset);
+                const auto end = index(finish(node).offset);
+
+                const auto name = word(begin);
+                Statement item{ node, first, finish(node).line };
+
+                item.assertion = name.starts_with("EXPECT_") || name.starts_with("ASSERT_");
+                item.flow = control(node.kind) && !item.assertion;
+
+                item.exit = name == "return" || name == "co_return" || name == "continue" || name == "break" || name == "throw";
+                item.call = node.kind == CXCursor_CallExpr || name == "co_await";
+
+                if (node.kind == CXCursor_UnexposedExpr && !item.exit) {
+                    const auto inner = children(node);
+
+                    if (inner.size() == 1 && inner.front().kind == CXCursor_CallExpr)
+                        item.call = true;
+                }
+
+                if (item.call) {
+                    const auto callee = clang_getCursorReferenced(node);
+
+                    if (!clang_Cursor_isNull(callee) && value(clang_getCursorSpelling(callee)) == "log")
+                        item.log = value(clang_getCursorSpelling(clang_getCursorSemanticParent(callee))) == "Logger";
+
+                    for (auto i = begin; i + 3 < end && !item.log; ++i) {
+                        if (word(i) == "(")
+                            break;
+
+                        item.log = word(i) == "Logger" && word(i + 1) == "::" && word(i + 2) == "log" && word(i + 3) == "(";
+                    }
+                }
+
+                return item;
+            }
+
+            static bool refers(Cursor node, Cursor variable) {
+                if (node.kind == CXCursor_DeclRefExpr)
+                    return clang_equalCursors(clang_getCursorReferenced(node), variable) != 0;
+
+                if (node.kind != CXCursor_UnexposedExpr && node.kind != CXCursor_ParenExpr && node.kind != CXCursor_UnaryOperator)
+                    return false;
+
+                const auto inner = children(node);
+
+                return inner.size() == 1 && refers(inner.front(), variable);
+            }
+
+            bool writes(Cursor node, Cursor variable) const {
+                if (node.kind == CXCursor_LambdaExpr)
+                    return false;
+
+                if (node.kind == CXCursor_CallExpr) {
+                    const auto callee = clang_getCursorReferenced(node);
+                    const int count = std::min(clang_Cursor_getNumArguments(node), clang_Cursor_getNumArguments(callee));
+
+                    for (int i = 0; i < count; ++i) {
+                        const auto arg = clang_Cursor_getArgument(node, i);
+
+                        if (!refers(arg, variable))
+                            continue;
+
+                        const auto param = clang_getCanonicalType(clang_getCursorType(clang_Cursor_getArgument(callee, i)));
+                        const bool address = word(index(start(arg).offset)) == "&";
+
+                        const bool writable = param.kind == CXType_LValueReference || (address && param.kind == CXType_Pointer);
+
+                        if (writable && !clang_isConstQualifiedType(clang_getPointeeType(param)))
+                            return true;
+                    }
+                }
+
+                for (auto child : children(node))
+                    if (writes(child, variable))
+                        return true;
+
+                return false;
+            }
+
+            bool output_pair(const Statement& left, const Statement& right) const {
+                if (left.node.kind != CXCursor_DeclStmt || !right.call || right.log || right.assertion)
+                    return false;
+
+                const auto vars = children(left.node);
+
+                if (vars.size() != 1 || vars.front().kind != CXCursor_VarDecl)
+                    return false;
+
+                const auto variable = vars.front();
+                const auto id = index(position(clang_getCursorLocation(variable)).offset);
+
+                return word(id + 1) == ";" && writes(right.node, variable);
+            }
+
+            void group(const std::vector<Statement>& items, std::size_t begin, std::size_t end) {
+                const auto size = end - begin;
+
+                if (size >= 2 && items[begin].log) {
+                    emit(items[begin].first, "BL-LOG-GROUP", "Разделите вызовы Logger::log пустыми строками.", Severity::Warning);
+                }
+                else if (size >= 3) {
+                    emit(items[begin].first, "BL-GROUP", "Инструкций подряд: " + std::to_string(size) + ". Разделите по смыслу.", Severity::Warning);
+                }
+            }
+
+            void sequence(std::vector<Statement> items) {
+                if (items.empty())
+                    return;
+
+                for (std::size_t i = 1; i < items.size(); ++i) {
+                    auto& prev = items[i - 1];
+                    auto& cur = items[i];
+
+                    if (!separated(prev.last, cur.first.line) && output_pair(prev, cur))
+                        prev.pair = cur.pair = true;
+                }
+
+                std::size_t begin = 0;
+
+                for (std::size_t i = 1; i < items.size(); ++i) {
+                    const auto& a = items[i - 1];
+                    const auto& b = items[i];
+
+                    const bool gap = separated(a.last, b.first.line);
+                    const bool inside_pair = a.pair && b.pair && a.node.kind == CXCursor_DeclStmt;
+
+                    const auto report = [&](const char* code, const char* text) { emit(b.first, code, text); };
+
+                    if (a.last == b.first.line)
+                        report("BL-SAME-LINE", "Разместите инструкции на отдельных строках.");
+
+                    if (!gap)
+                        if (a.flow || b.flow) {
+                            report("BL-CONTROL-GAP", "Отделите управляющую конструкцию пустой строкой.");
+                        }
+                        else if (a.log != b.log) {
+                            report("BL-LOG-GAP", "Отделите Logger::log от остального кода пустой строкой.");
+                        }
+                        else if (a.assertion != b.assertion) {
+                            report("BL-TEST-GAP", "Отделите блок проверок Google Test пустой строкой.");
+                        }
+                        else if (b.exit) {
+                            report("BL-EXIT-GAP", "Перед выходом из блока нужна пустая строка.");
+                        }
+                        else if ((a.pair || b.pair) && !inside_pair) {
+                            report("BL-OUTPUT-GAP", "Отделите объявление с выходным параметром от соседнего кода.");
+                        }
+                        else if (a.node.kind == CXCursor_DeclStmt && b.call && !inside_pair) {
+                            report("BL-CALL-GAP", "После объявлений перед вызовом нужна пустая строка.");
+                        }
+                        else {
+                            continue;
+                        }
+
+                    group(items, begin, i);
+                    begin = i;
+                }
+
+                group(items, begin, items.size());
+            }
+
+            void switch_body(Cursor node, Cursor body) {
+                switches_.insert(start(body).offset);
+
+                const auto label_column = column(start(node)) + 4;
+
+                bool has_default = false;
+                bool seen = false;
+
+                unsigned previous = 0;
+                std::vector<Statement> items;
+
+                for (auto part : children(body)) {
+                    while (part.kind == CXCursor_CaseStmt || part.kind == CXCursor_DefaultStmt) {
+                        const auto label = start(part);
+                        const auto nested = children(part);
+
+                        if (column(label) != label_column)
+                            emit(label, "BL-CASE-INDENT", "Сместите метку на один уровень относительно switch.");
+
+                        if (seen) {
+                            const bool gap = separated(previous, label.line);
+
+                            if (gap == items.empty())
+                                emit(label, "BL-CASE-GAP", gap ? "Соседние пустые метки пишутся подряд." : "Разделите ветки пустой строкой.");
+                        }
+
+                        sequence(std::move(items));
+                        items.clear();
+
+                        seen = true;
+                        previous = label.line;
+
+                        has_default |= part.kind == CXCursor_DefaultStmt;
+
+                        if (nested.empty())
+                            break;
+
+                        part = nested.back();
+                    }
+
+                    if (part.kind == CXCursor_DefaultStmt || part.kind == CXCursor_CaseStmt)
+                        continue;
+
+                    const auto item = describe(part);
+
+                    if (item.first.line && column(item.first) != label_column + 4 && part.kind != CXCursor_CompoundStmt)
+                        emit(item.first, "BL-CASE-BODY", "Сместите инструкцию на один уровень относительно метки.");
+
+                    items.push_back(item);
+                    previous = item.last;
+                }
+
+                sequence(std::move(items));
+
+                if (!has_default)
+                    emit(start(node), "BL-DEFAULT", "В switch отсутствует default.", Severity::Warning);
+            }
+
+            void check_body(Cursor body, bool braces, Position owner, unsigned header_end, bool loop) {
+                const auto first = start(body);
+                const auto is_block = body.kind == CXCursor_CompoundStmt;
+
+                if (braces && !is_block)
+                    emit(first, "BL-BRACES", "Для этой ветки нужны фигурные скобки.");
+
+                if (is_block) {
+                    const auto nodes = children(body);
+
+                    if (!braces && nodes.size() == 1)
+                        emit(first, "BL-BRACES", "Одиночную инструкцию оформите без фигурных скобок.");
+
+                    if (loop && nodes.empty() && finish(body).offset != first.offset + 2)
+                        emit(first, "BL-EMPTY-LOOP", "Запишите пустое тело цикла как {}.");
+
+                    if (loop && !nodes.empty() && start(nodes.front()).line == first.line)
+                        emit(first, "BL-BODY-LINE", "Начните тело цикла с новой строки.");
+
+                    return;
+                }
+
+                if (loop && body.kind == CXCursor_NullStmt) {
+                    emit(first, "BL-EMPTY-LOOP", "Используйте {} вместо пустой инструкции.");
+
+                    return;
+                }
+
+                if (!braces && (first.line != header_end + 1 || column(first) != column(owner) + 4))
+                    emit(first, "BL-BODY-LINE", "Одиночное тело должно быть на следующей строке с отступом 4.");
+            }
+
+            void linked(Cursor previous, std::size_t next) {
+                if (next >= tokens_.size() || (word(next) != "else" && word(next) != "catch" && word(next) != "while"))
+                    return;
+
+                const auto keyword = tokens_[next].pos;
+
+                if (separated(finish(previous).line, keyword.line))
+                    emit(keyword, "BL-LINK-GAP", "Уберите пустую строку между связанными частями конструкции.");
+
+                if (word(next) != "while" && finish(previous).line == keyword.line)
+                    emit(keyword, "BL-LINK-LINE", "Перенесите else или catch на новую строку.");
+            }
+
+            void condition(Cursor node, bool in_chain = false) {
+                const auto first = start(node);
+
+                const auto begin = index(first.offset);
+                const auto end = index(finish(node).offset);
+
+                if (begin >= end || !branches_.insert(first.offset).second)
+                    return;
+
+                if (word(begin) != "if" && word(begin) != "do" && word(begin) != "while" && word(begin) != "for" && word(begin) != "switch")
+                    return;
+
+                const auto nodes = children(node);
+
+                if (nodes.empty())
+                    return;
+
+                if (node.kind == CXCursor_SwitchStmt) {
+                    if (nodes.back().kind == CXCursor_CompoundStmt)
+                        switch_body(node, nodes.back());
+
+                    return;
+                }
+
+                if (node.kind == CXCursor_DoStmt) {
+                    check_body(nodes.front(), true, first, first.line, true);
+
+                    const auto next = index(finish(nodes.front()).offset);
+
+                    if (word(next) == "while")
+                        linked(nodes.front(), next);
+
+                    return;
+                }
+
+                const auto close = close_paren(begin, end);
+
+                if (close == end)
+                    return;
+
+                const bool is_if = node.kind == CXCursor_IfStmt;
+                const auto header_end = tokens_[close].pos.line;
+
+                if (first.line != header_end && (is_if || node.kind == CXCursor_WhileStmt))
+                    emit(first, "BL-CONDITION", is_if ? "Вынесите условие в const bool." : "Сохраните пересчёт условия цикла.", Severity::Warning);
+
+                auto first_body = std::find_if(nodes.begin(), nodes.end(), [&](Cursor child) {
+                    return start(child).offset > tokens_[close].pos.offset;
+                });
+
+                if (first_body == nodes.end())
+                    return;
+
+                const bool has_else = is_if && nodes.end() - first_body >= 2;
+
+                check_body(*first_body, has_else || in_chain, first, header_end, !is_if);
+
+                if (!has_else)
+                    return;
+
+                auto alternative = nodes.back();
+
+                const auto next = index(finish(*first_body).offset);
+                const auto keyword = word(next) == ";" ? next + 1 : next;
+
+                if (word(keyword) == "else")
+                    linked(*first_body, keyword);
+
+                if (alternative.kind == CXCursor_IfStmt) {
+                    condition(alternative, true);
+                }
+                else {
+                    check_body(alternative, true, first, header_end, false);
+                }
+            }
+
+            void block(Cursor node) {
+                const auto first = start(node);
+                const auto last = finish(node);
+
+                if (!blocks_.insert(first.offset).second || word(index(first.offset)) != "{")
+                    return;
+
+                if (first.line + 1 < last.line && blank(first.line + 1))
+                    emit(first, "BL-BLOCK-START", "Удалите пустую строку в начале блока.");
+
+                if (first.line + 1 < last.line && blank(last.line - 1) && index(last.offset) > 0)
+                    emit(tokens_[index(last.offset) - 1].pos, "BL-BLOCK-END", "Удалите пустую строку перед закрывающей скобкой.");
+
+                if (switches_.contains(first.offset))
+                    return;
+
+                std::vector<Statement> items;
+
+                for (auto part : children(node)) {
+                    const auto item = describe(part);
+
+                    if (item.first.offset <= first.offset || item.first.offset >= last.offset)
+                        continue;
+
+                    const bool macro_end = !items.empty() && items.back().assertion && items.back().last == item.first.line;
+
+                    if (macro_end && part.kind == CXCursor_NullStmt)
+                        continue;
+
+                    if (!items.empty() && item.first.offset == items.back().first.offset)
+                        continue;
+
+                    items.push_back(item);
+                }
+
+                sequence(std::move(items));
+            }
+
+            void visit(Cursor node) {
+                if (node.kind == CXCursor_CompoundStmt) {
+                    block(node);
+                }
+                else if (node.kind == CXCursor_CXXTryStmt && word(index(start(node).offset)) == "try") {
+                    const auto nodes = children(node);
+
+                    for (std::size_t i = 1; i < nodes.size(); ++i)
+                        linked(nodes[i - 1], index(start(nodes[i]).offset));
+                }
+                else if (control(node.kind)) {
+                    condition(node);
+                }
+            }
+
+        public:
+            Flow(const SourceContext& input, Diagnostics& findings) : naming_(input, findings), source_(input), results_(findings) {}
+
+            void run(CXTranslationUnit unit, const char* file_name) {
+                auto file = clang_getFile(unit, file_name);
+
+                main_file_ = file;
+
+                if (!file) {
+                    emit({ 1, 1, 0 }, "BL-CLANG", "Clang не открыл основной файл.");
+
+                    return;
+                }
+
+                const auto location = [&](unsigned offset) { return clang_getLocationForOffset(unit, file, offset); };
+                const auto range = clang_getRange(location(0), location(static_cast<unsigned>(source_.bytes().size())));
+
+                CXToken* raw = nullptr;
+                unsigned size = 0;
+
+                clang_tokenize(unit, range, &raw, &size);
+
+                bool preamble = true;
+
+                for (unsigned i = 0; i < size; ++i) {
+                    const auto extent = clang_getTokenExtent(unit, raw[i]);
+
+                    const auto pos = position(clang_getRangeStart(extent));
+                    const auto end = position(clang_getRangeEnd(extent));
+
+                    if (pos.offset > end.offset || end.offset > source_.bytes().size())
+                        continue;
+
+                    const auto spelling = source_.bytes().substr(pos.offset, end.offset - pos.offset);
+
+                    if (clang_getTokenKind(raw[i]) == CXToken_Comment) {
+                        const bool marker = spelling.find("Copyright") != spelling.npos || spelling.find("SPDX-License-Identifier:") != spelling.npos;
+                        const bool license = preamble && marker;
+
+                        const auto prefix = spelling.substr(0, 3);
+                        const bool doc = prefix == "/**" || prefix == "///" || prefix == "/*!" || prefix == "//!";
+
+                        if (!license && !doc)
+                            emit(pos, "BL-COMMENT", "Проверьте необходимость комментария.", Severity::Warning);
+
+                        if (!license && doc && source_.path().extension() == ".cpp")
+                            emit(pos, "BL-DOC-CPP", "Перенесите документацию Doxygen в .hpp.");
+
+                        for (auto line = pos.line; line <= end.line; ++line)
+                            comment_lines_.insert(line);
+
+                        continue;
+                    }
+
+                    preamble = false;
+
+                    tokens_.push_back({ pos, spelling });
+                }
+
+                clang_disposeTokens(unit, raw, size);
+
+                for (unsigned i = 0; i < clang_getNumDiagnostics(unit); ++i) {
+                    auto diagnostic = clang_getDiagnostic(unit, i);
+
+                    const auto where = clang_getDiagnosticLocation(diagnostic);
+                    const auto option = value(clang_getDiagnosticOption(diagnostic, nullptr));
+
+                    if (option == "-Wimplicit-fallthrough" && clang_Location_isFromMainFile(where))
+                        emit(position(where), "BL-FALLTHROUGH", "Явно укажите [[fallthrough]]; или завершите ветку.");
+
+                    if (clang_getDiagnosticSeverity(diagnostic) >= CXDiagnostic_Error) {
+                        const auto pos = clang_Location_isFromMainFile(where) ? position(where) : Position{ 1, 1, 0 };
+
+                        emit(pos, "BL-CLANG", value(clang_formatDiagnostic(diagnostic, clang_defaultDiagnosticDisplayOptions())));
+                        clang_disposeDiagnostic(diagnostic);
+
+                        return;
+                    }
+
+                    clang_disposeDiagnostic(diagnostic);
+                }
+
+                clang_visitChildren(clang_getTranslationUnitCursor(unit), [](Cursor node, Cursor, CXClientData data) {
+                    CXFile expanded{};
+
+                    clang_getExpansionLocation(clang_getCursorLocation(node), &expanded, nullptr, nullptr, nullptr);
+
+                    if (expanded == static_cast<Flow*>(data)->main_file_ || !expanded)
+                        fprintf(stderr, "%s %u %u %p\n", value(clang_getCursorKindSpelling(node.kind)).c_str(), start(node).line, finish(node).line, expanded);
+                    if (expanded != static_cast<Flow*>(data)->main_file_)
+                        return CXChildVisit_Continue;
+
+                    auto& pass = *static_cast<Flow*>(data);
+
+                    pass.formatting_.collect(node);
+                    pass.naming_.check(node);
+                    pass.visit(node);
+
+                    return CXChildVisit_Recurse;
+                }, this);
+
+                formatting_.check(source_, tokens_, results_);
+            }
+        };
+
+    }
+
+    FlowRule::FlowRule(std::vector<std::string> flags) : flags_(std::move(flags)) {}
+
+    void FlowRule::check(const SourceContext& source, Diagnostics& findings) const {
+        if (source.path().extension() != ".cpp" && source.path().extension() != ".hpp")
+            return;
+
+        std::unique_ptr<void, decltype(&clang_disposeIndex)> index(clang_createIndex(0, 0), clang_disposeIndex);
+
+        const auto path = std::filesystem::absolute(source.path()).string();
+        CXUnsavedFile snapshot{ path.c_str(), source.bytes().data(), static_cast<unsigned long>(source.bytes().size()) };
+
+        std::vector<const char*> args{ "-xc++", "-std=c++20" };
+
+        for (const auto& flag : flags_)
+            args.push_back(flag.c_str());
+
+        args.push_back("-Wimplicit-fallthrough");
+        args.push_back("-Wno-error=implicit-fallthrough");
+
+        const auto count = static_cast<int>(args.size());
+        const auto options = CXTranslationUnit_DetailedPreprocessingRecord;
+
+        std::unique_ptr<CXTranslationUnitImpl, decltype(&clang_disposeTranslationUnit)> unit(
+            clang_parseTranslationUnit(index.get(), path.c_str(), args.data(), count, &snapshot, 1, options),
+            clang_disposeTranslationUnit);
+
+        if (!unit) {
+            findings.push_back({ source.path(), 1, 1, Severity::Error, "BL-CLANG", "Не удалось создать единицу трансляции Clang." });
+
+            return;
+        }
+
+        Flow(source, findings).run(unit.get(), path.c_str());
+    }
+
+}

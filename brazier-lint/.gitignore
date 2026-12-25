@@ -1,0 +1,6 @@
+/.vs/
+/out/
+/build/
+/CMakeUserPresets.json
+/compile_commands.json
+/vcpkg_installed/
