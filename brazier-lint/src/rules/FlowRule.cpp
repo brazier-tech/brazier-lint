@@ -15,6 +15,7 @@
 #include <set>
 #include <utility>
 
+#include "DocumentationRule.hpp"
 #include "FormattingRule.hpp"
 #include "NamingRule.hpp"
 
@@ -81,6 +82,7 @@ namespace brazier_lint {
 
         class Flow {
         private:
+            DocumentationRule documentation_;
             NamingRule naming_;
             FormattingRule formatting_;
             const SourceContext& source_;
@@ -583,6 +585,9 @@ namespace brazier_lint {
                         const auto prefix = spelling.substr(0, 3);
                         const bool doc = prefix == "/**" || prefix == "///" || prefix == "/*!" || prefix == "//!";
 
+                        if (!license && doc && source_.path().extension() == ".hpp")
+                            documentation_.collect({ pos, spelling }, source_);
+
                         if (!license && !doc)
                             emit(pos, "BL-COMMENT", "Проверьте необходимость комментария.", Severity::Warning);
 
@@ -642,10 +647,15 @@ namespace brazier_lint {
                     pass.formatting_.collect(node);
                     pass.naming_.check(node);
 
+                    if (pass.source_.path().extension() == ".hpp")
+                        pass.documentation_.check(node, pass.source_, pass.results_);
+
                     pass.visit(node);
 
                     return CXChildVisit_Recurse;
                 }, this);
+
+                documentation_.finish(source_, results_);
 
                 formatting_.check(source_, tokens_, results_);
             }

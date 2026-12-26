@@ -171,7 +171,7 @@ namespace {
         EXPECT_EQ(hits(format(sample, "Sample.hpp"), "BL-FUNCTION"), 1);
         EXPECT_EQ(hits(format("struct Service {\n    int port() const {\n        return 42;\n    }\n};", "Service.hpp"), "BL-FUNCTION"), 1);
 
-        clean(format("int f() { return 42; }", "Sample.hpp"));
+        clean(format("/** @brief Reads. @return Result. */\nint f() { return 42; }", "Sample.hpp"));
     }
 
     TEST(FormattingTest, MultiStatementFunctionsAndLambdas) {
@@ -240,12 +240,14 @@ namespace {
 
         const std::string exact(150 - before.size() - after.size(), 'a');
 
-        clean(format(before + exact + after, "Name.hpp"));
+        const std::string doc = "/** @brief Reads the name. @return Name. */\n";
+
+        clean(format(doc + before + exact + after, "Name.hpp"));
 
         EXPECT_EQ(hits(format(before + exact + "x" + after, "Name.hpp"), "BL-FUNCTION"), 1);
         EXPECT_EQ(hits(format("const char* name() {\n    return \"" + exact + "\";\n}", "Name.hpp"), "BL-FUNCTION"), 1);
 
-        clean(format("const char* name() {\n    return \"" + exact + "x\";\n}", "Name.hpp"));
+        clean(format(doc + "const char* name() {\n    return \"" + exact + "x\";\n}", "Name.hpp"));
     }
 
     TEST(FormattingTest, BraceDoesNotMoveOffSignature) {

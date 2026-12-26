@@ -151,5 +151,21 @@ A condition or loop requiring its own body line takes priority over folding. Com
 multiline literals that cannot be folded safely suppress the short-body suggestion. A short
 function definition in a .cpp file may remain multiline. Empty bodies use {} in both file types.
 
-Pending: Doxygen completeness, class layout, header implementation and include checks,
+## Header documentation
+
+BL-DOC-MISSING requires documentation for named classes, structs, fields (including static
+members), functions, constructors, destructors, methods, enums and enumerators in active
+header code. Private members follow the same rules. BL-DOC-GAP rejects a blank line
+between a comment and its declaration. The license is excluded.
+
+BL-DOC-BRIEF requires a nonempty brief. BL-DOC-LAYOUT requires a single-line
+`/** @brief ... */` when no other tag is present. BL-DOC-LANGUAGE detects Cyrillic
+text as a heuristic for the English requirement. It cannot certify English prose.
+BL-DOC-PARAM and BL-DOC-TPARAM compare names and require one description per
+parameter. BL-DOC-RETURN requires a result description for non-void functions.
+BL-DOC-THROWS is a warning for explicit throws visible in the header or a literal
+`noexcept(false)`. It does not infer exceptions from calls, separate definitions,
+nested lambdas or try blocks. Other documentation findings are errors.
+
+Pending: class layout, header implementation and include checks,
 GitHub integration and PR file selection.
