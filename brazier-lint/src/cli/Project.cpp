@@ -22,6 +22,9 @@ namespace brazier_lint {
     static bool excluded(const fs::path& path) {
         const auto name = path.filename().string();
 
+        if (name == "vendor" && path.parent_path().parent_path().filename() == "include")
+            return false;
+
         return name.starts_with(".") || name.starts_with("cmake-build-") || name.starts_with("build-")
                || name == "out" || name == "build" || name == "CMakeFiles" || name == "vcpkg_installed"
                || name == "vendor" || name == "third_party" || name == "external" || name == "_deps" || name == "node_modules"
@@ -206,7 +209,7 @@ namespace brazier_lint {
         if (exact != database.end())
             return exact->second;
 
-        if (file.extension() != ".hpp")
+        if (file.extension() != ".hpp" && file.extension() != ".cpp")
             return {};
 
         const CompileFlags* best = nullptr;
@@ -216,7 +219,15 @@ namespace brazier_lint {
             if (source.extension() != ".cpp")
                 continue;
 
+            const bool same_directory = source.parent_path() == path.parent_path();
+
+            if (file.extension() == ".cpp" && !same_directory && source.stem() != path.stem())
+                continue;
+
             int rank = source.stem() == path.stem() ? 1000 : 0;
+
+            if (same_directory)
+                rank += 100;
 
             for (const auto& part : source.parent_path()) {
                 const auto parent = path.parent_path();

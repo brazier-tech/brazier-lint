@@ -73,6 +73,7 @@ namespace brazier_lint {
             if (body.ends_with("*/"))
                 body.remove_suffix(2);
 
+            const auto paragraphs = trim(std::regex_replace(std::string(body), leader, "\n"));
             const auto text = std::regex_replace(std::string(body), leader, " ");
             Tags tags;
 
@@ -93,7 +94,9 @@ namespace brazier_lint {
             if (!tags.contains("brief") || tags.at("brief").front().empty())
                 report("BRIEF", "Добавьте @brief с описанием.");
 
-            if (tags.size() == 1 && tags.contains("brief") && (!token.text.starts_with("/**") || token.text.find('\n') != token.text.npos))
+            const bool brief_only = tags.size() == 1 && tags.contains("brief") && paragraphs.find("\n\n") == paragraphs.npos;
+
+            if (brief_only && (!token.text.starts_with("/**") || token.text.find('\n') != token.text.npos))
                 report("LAYOUT", "Оформите одиночный @brief одной строкой /** @brief ... */.");
 
             return tags;
@@ -253,6 +256,14 @@ namespace brazier_lint {
 
         clang_visitChildren(node, inspect, &signature);
 
+        const auto stop = locate(clang_getRangeEnd(extent)).offset;
+        const auto text = source.bytes().substr(start.offset, stop - start.offset);
+
+        static const std::regex special(R"(=\s*(delete|default)\s*$)");
+
+        if (callable(node.kind) && std::regex_search(text.begin(), text.end(), special))
+            std::erase(signature.params, std::string{});
+
         parameters(signature.params, tags, false, report);
         parameters(signature.templates, tags, true, report);
 
@@ -267,9 +278,7 @@ namespace brazier_lint {
             report("RETURN", "Добавьте @return с описанием результата.");
 
         const auto spec = clang_getCursorExceptionSpecificationType(node);
-        const auto stop = locate(clang_getRangeEnd(extent)).offset;
 
-        const auto text = source.bytes().substr(start.offset, stop - start.offset);
         static const std::regex may_throw(R"(\bnoexcept\s*\(\s*false\s*\))");
 
         const bool computed = spec == CXCursor_ExceptionSpecificationKind_ComputedNoexcept;

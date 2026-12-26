@@ -150,6 +150,36 @@ namespace brazier_lint {
             return false;
         }
 
+        bool fixture(CXCursor type) {
+            if (clang_Cursor_isNull(type))
+                return false;
+
+            if (spelling(type) == "Test" && spelling(clang_getCursorSemanticParent(type)) == "testing")
+                return true;
+
+            return clang_visitChildren(type, [](CXCursor child, CXCursor, CXClientData) {
+                if (child.kind != CXCursor_CXXBaseSpecifier)
+                    return CXChildVisit_Continue;
+
+                const auto base = clang_getTypeDeclaration(clang_getCanonicalType(clang_getCursorType(child)));
+
+                return fixture(clang_getCursorDefinition(base)) ? CXChildVisit_Break : CXChildVisit_Continue;
+            }, nullptr) != 0;
+        }
+
+        bool framework_method(CXCursor node, const std::string& name) {
+            if (clang_Cursor_getNumArguments(node) != 0 || clang_getCursorResultType(node).kind != CXType_Void)
+                return false;
+
+            const bool suite = name == "SetUpTestSuite" || name == "TearDownTestSuite";
+            const bool test = name == "SetUp" || name == "TearDown";
+
+            if ((!suite && !test) || suite != static_cast<bool>(clang_CXXMethod_isStatic(node)))
+                return false;
+
+            return fixture(clang_getCursorDefinition(clang_getCursorSemanticParent(node)));
+        }
+
         Convention method(CX_CXXAccessSpecifier access) {
             if (access == CX_CXXPrivate)
                 return { 6, Style::Snake };
@@ -206,6 +236,9 @@ namespace brazier_lint {
                     return { 4, Style::Pascal };
 
                 case CXCursor_CXXMethod:
+                    if (framework_method(node, name))
+                        return {};
+
                     return method(clang_getCXXAccessSpecifier(node));
 
                 case CXCursor_FunctionTemplate:

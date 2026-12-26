@@ -50,6 +50,11 @@ namespace brazier_lint {
                    || kind == CXCursor_Destructor || kind == CXCursor_FunctionTemplate || kind == CXCursor_ConversionFunction;
         }
 
+        bool control(CXCursorKind kind) {
+            return kind == CXCursor_IfStmt || kind == CXCursor_ForStmt || kind == CXCursor_CXXForRangeStmt
+                   || kind == CXCursor_WhileStmt || kind == CXCursor_SwitchStmt || kind == CXCursor_CXXCatchStmt;
+        }
+
         bool record(CXCursorKind kind) {
             return kind == CXCursor_ClassDecl || kind == CXCursor_StructDecl || kind == CXCursor_EnumDecl
                    || kind == CXCursor_UnionDecl || kind == CXCursor_ClassTemplate || kind == CXCursor_ClassTemplatePartialSpecialization;
@@ -346,8 +351,9 @@ namespace brazier_lint {
 
                     bodies_.emplace_back(child, node.kind == CXCursor_LambdaExpr ? begin : NONE);
 
-                    if (node.kind == CXCursor_LambdaExpr)
-                        base_[open] = indent(expression(begin, mate_[open]).first);
+                    const auto origin = node.kind == CXCursor_LambdaExpr ? expression(begin, mate_[open]).first : begin;
+
+                    base_[open] = indent(origin);
                 }
             }
 
@@ -360,7 +366,18 @@ namespace brazier_lint {
                 const auto name = index(offset(clang_getCursorLocation(node)));
                 const auto kind = node.kind;
 
-                if (kind == CXCursor_CompoundStmt) {
+                if (control(kind)) {
+                    for (const auto child : children(node)) {
+                        if (child.kind != CXCursor_CompoundStmt)
+                            continue;
+
+                        const auto open = range(child).first;
+
+                        if (open < end && word(open) == "{")
+                            base_[open] = indent(begin);
+                    }
+                }
+                else if (kind == CXCursor_CompoundStmt) {
                     scope(node, begin);
                 }
                 else if (record(kind) || kind == CXCursor_Namespace) {
@@ -376,8 +393,13 @@ namespace brazier_lint {
                     if (clang_Cursor_getNumArguments(node) == 2)
                         operation(node, begin, end);
 
-                    if (open != NONE && open > begin && word(open) == "(" && !operators_[open - 1])
-                        argument_list(open);
+                    if (open != NONE && open > begin && word(open) == "(" && !operators_[open - 1]) {
+                        const auto prior = word(open - 1);
+                        const bool infix = binary(prior) && prior != ">" && prior != ">>" && word(open - 2) != "operator";
+
+                        if (!infix)
+                            argument_list(open);
+                    }
 
                     if (open != NONE && word(open) == "{")
                         initializer_[open] = true;
@@ -441,6 +463,29 @@ namespace brazier_lint {
                 }
             }
 
+            bool lambda_body(Index open, Index brace) const {
+                if (word(brace) != "{")
+                    return false;
+
+                for (auto i = brace; i > open + 1; --i) {
+                    const auto prev = i - 1;
+
+                    if (word(prev) == "]" && mate_[prev] != NONE && mate_[prev] > open) {
+                        const auto before = word(mate_[prev] - 1);
+
+                        return one_of(before, { "(", ",", "=", "return", "co_return", "{", ":" });
+                    }
+
+                    if (one_of(word(prev), { ";", "{", "}" }))
+                        break;
+
+                    if (word(prev) == ")" && mate_[prev] != NONE && mate_[prev] > open)
+                        i = mate_[prev] + 1;
+                }
+
+                return false;
+            }
+
             void check_list(Index open) {
                 const auto close = mate_[open];
 
@@ -451,7 +496,7 @@ namespace brazier_lint {
                         return;
                     }
 
-                    if (mate_[i] > i && mate_[i] < close && (block_[i] || lists_[i]))
+                    if (mate_[i] > i && mate_[i] < close && (block_[i] || lists_[i] || lambda_body(open, i)))
                         i = mate_[i];
                 }
             }
@@ -654,7 +699,7 @@ namespace brazier_lint {
         const bool op = kind == CXCursor_BinaryOperator || kind == CXCursor_CompoundAssignOperator;
         const bool expression = kind == CXCursor_CallExpr || kind == CXCursor_InitListExpr;
 
-        if (block || op || expression || clang_isDeclaration(kind))
+        if (block || op || expression || control(kind) || clang_isDeclaration(kind))
             nodes_.push_back(node);
     }
 

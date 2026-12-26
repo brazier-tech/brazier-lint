@@ -149,17 +149,36 @@ namespace brazier_lint {
                 item.exit = name == "return" || name == "co_return" || name == "continue" || name == "break" || name == "throw";
                 item.call = node.kind == CXCursor_CallExpr || name == "co_await";
 
-                if (node.kind == CXCursor_UnexposedExpr && !item.exit) {
-                    const auto inner = children(node);
+                auto expression = node;
 
-                    if (inner.size() == 1 && inner.front().kind == CXCursor_CallExpr)
-                        item.call = true;
+                while (expression.kind == CXCursor_UnexposedExpr && !item.exit && !item.call) {
+                    const auto inner = children(expression);
+
+                    if (inner.size() != 1)
+                        break;
+
+                    expression = inner.front();
+                    item.call = expression.kind == CXCursor_CallExpr;
                 }
 
                 if (item.call) {
-                    const auto callee = clang_getCursorReferenced(node);
+                    const auto callee = clang_getCursorReferenced(expression);
+                    const auto symbol = value(clang_getCursorSpelling(callee));
 
-                    if (!clang_Cursor_isNull(callee) && value(clang_getCursorSpelling(callee)) == "log")
+                    if (symbol.starts_with("operator") && symbol != "operator()" && symbol.size() > 8 && name != "co_await"
+                        && !std::isalnum(static_cast<unsigned char>(symbol[8])) && symbol[8] != '_') {
+                        const auto explicit_call = std::any_of(tokens_.begin() + begin, tokens_.begin() + end, [](const Token& t) {
+                            return t.text == "operator";
+                        });
+
+                        if (!explicit_call) {
+                            item.call = false;
+
+                            return item;
+                        }
+                    }
+
+                    if (symbol == "log")
                         item.log = value(clang_getCursorSpelling(clang_getCursorSemanticParent(callee))) == "Logger";
 
                     for (auto i = begin; i + 3 < end && !item.log; ++i) {

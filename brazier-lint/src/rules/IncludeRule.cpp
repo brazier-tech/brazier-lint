@@ -106,9 +106,13 @@ namespace brazier_lint {
         }
 
         bool dependency(const fs::path& relative) {
-            for (const auto& part : relative)
-                if (part == "vendor" || part == "external" || part == "third_party" || part == "vcpkg_installed" || part == "_deps")
+            for (auto it = relative.begin(); it != relative.end(); ++it) {
+                if (*it == "vendor" && std::distance(relative.begin(), it) == 2 && *relative.begin() == "include")
+                    continue;
+
+                if (*it == "vendor" || *it == "external" || *it == "third_party" || *it == "vcpkg_installed" || *it == "_deps")
                     return true;
+            }
 
             return false;
         }
@@ -152,8 +156,13 @@ namespace brazier_lint {
             if (!local || clang_Location_isInSystemHeader(clang_getLocationForOffset(unit, file, 0)))
                 return Group::External;
 
-            if (source.extension() == ".cpp" && path.extension() == ".hpp" && path.stem() == source.stem())
-                return Group::Own;
+            if (source.extension() == ".cpp" && path.extension() == ".hpp") {
+                const auto expected = path.parent_path() / (source.stem().string() + ".hpp");
+                std::error_code error;
+
+                if (path == expected || fs::equivalent(path, expected, error))
+                    return Group::Own;
+            }
 
             return Group::Internal;
         }
@@ -186,8 +195,9 @@ namespace brazier_lint {
         void track_provider(CXFile file, CXSourceLocation* stack, unsigned count, CXClientData data) {
             auto& usage = *static_cast<Usage*>(data);
 
-            if (count > 1 && usage.used.contains(file))
-                usage.providers.insert(file_at(stack[count - 2]));
+            if (usage.used.contains(file))
+                for (unsigned i = 0; i + 1 < count; ++i)
+                    usage.providers.insert(file_at(stack[i]));
         }
 
     }
