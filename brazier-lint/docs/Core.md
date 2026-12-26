@@ -181,5 +181,35 @@ methods (including overrides) are exempt. A destructor with a written body still
 counts as a destructor. BL-FUNCTION checks layout independently, including for
 definitions exempt from BL-HEADER. No source is rewritten.
 
-Pending: class layout and include checks,
+## Include directives
+
+IncludeRule examines active direct includes in the main file. It compares resolved
+file identities, so different spellings of the same file count as duplicates.
+
+| Code | Severity | Meaning |
+| --- | --- | --- |
+| BL-INCLUDE-DUPLICATE | Error | The file was already included. |
+| BL-INCLUDE-STYLE | Error | Project headers require quotes. External and standard headers require angle brackets. |
+| BL-INCLUDE-OWN | Error | A matching .hpp is missing or is not the first include in its .cpp. |
+| BL-INCLUDE-ORDER | Error | Groups must follow the order external, standard, internal after the own header. |
+| BL-INCLUDE-GAP | Error | Adjacent nonempty groups need a blank line. |
+| BL-INCLUDE-PROJECT | Error | A .cpp includes another project header. |
+| BL-INCLUDE-EXTRA | Warning | A .cpp includes a standard or external header. |
+| BL-INCLUDE-UNUSED | Warning | No use of the header was detected in this file. |
+
+There is no alphabetical sorting requirement. Category, layout, duplication and usage
+are independent. A .cpp can include its own header without a category diagnostic.
+A header with the same stem inside the project is treated as its own. Missing-header
+discovery checks siblings, include/ and mirrored src/ paths with an optional prefix
+inside include/. CMake and Git markers identify project roots. System paths and
+vendor, external, third_party, vcpkg_installed and _deps are dependencies.
+
+Usage is approximate. Clang references, canonical declarations, macro expansions,
+transitive include stacks and common standard-library names provide evidence of use.
+A header used solely for side effects, re-export or by a separate implementation may
+still receive a warning. Macro includes have no literal delimiters to check. On a
+compiler error, resolved includes still receive layout, category and duplicate checks,
+but unused and missing-header diagnostics are suppressed.
+
+Pending: class layout,
 GitHub integration and PR file selection.

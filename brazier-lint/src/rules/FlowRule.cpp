@@ -6,19 +6,7 @@
  * LICENSE file in the root directory of this source tree.
  */
 
-#include "brazier_lint/rules/FlowRule.hpp"
-
-#include <clang-c/Index.h>
-
-#include <algorithm>
-#include <memory>
-#include <set>
-#include <utility>
-
-#include "DocumentationRule.hpp"
-#include "FormattingRule.hpp"
-#include "HeaderRule.hpp"
-#include "NamingRule.hpp"
+#include "FlowRule.hpp"
 
 namespace brazier_lint {
 
@@ -83,10 +71,7 @@ namespace brazier_lint {
 
         class Flow {
         private:
-            DocumentationRule documentation_;
-            HeaderRule header_;
-            NamingRule naming_;
-            FormattingRule formatting_;
+            FlowChecks checks_;
             const SourceContext& source_;
             Diagnostics& results_;
             std::vector<Token> tokens_;
@@ -546,7 +531,8 @@ namespace brazier_lint {
             }
 
         public:
-            Flow(const SourceContext& input, Diagnostics& findings) : naming_(input, findings), source_(input), results_(findings) {}
+            Flow(const SourceContext& input, Diagnostics& findings)
+                : checks_{ {}, {}, {}, NamingRule(input, findings), {} }, source_(input), results_(findings) {}
 
             void run(CXTranslationUnit unit, const char* file_name) {
                 auto file = clang_getFile(unit, file_name);
@@ -588,7 +574,7 @@ namespace brazier_lint {
                         const bool doc = prefix == "/**" || prefix == "///" || prefix == "/*!" || prefix == "//!";
 
                         if (!license && doc && source_.path().extension() == ".hpp")
-                            documentation_.collect({ pos, spelling }, source_);
+                            checks_.documentation.collect({ pos, spelling }, source_);
 
                         if (!license && !doc)
                             emit(pos, "BL-COMMENT", "Проверьте необходимость комментария.", Severity::Warning);
@@ -609,6 +595,8 @@ namespace brazier_lint {
 
                 clang_disposeTokens(unit, raw, size);
 
+                bool valid = true;
+
                 for (unsigned i = 0; i < clang_getNumDiagnostics(unit); ++i) {
                     auto diagnostic = clang_getDiagnostic(unit, i);
 
@@ -624,10 +612,25 @@ namespace brazier_lint {
                         emit(pos, "BL-CLANG", value(clang_formatDiagnostic(diagnostic, clang_defaultDiagnosticDisplayOptions())));
                         clang_disposeDiagnostic(diagnostic);
 
-                        return;
+                        valid = false;
+
+                        break;
                     }
 
                     clang_disposeDiagnostic(diagnostic);
+                }
+
+                if (!valid) {
+                    clang_visitChildren(clang_getTranslationUnitCursor(unit), [](Cursor node, Cursor, CXClientData data) {
+                        if (node.kind == CXCursor_InclusionDirective && clang_Location_isFromMainFile(clang_getCursorLocation(node)))
+                            static_cast<Flow*>(data)->checks_.includes.collect(node);
+
+                        return CXChildVisit_Continue;
+                    }, this);
+
+                    checks_.includes.check(unit, source_, tokens_, results_, false);
+
+                    return;
                 }
 
                 clang_visitChildren(clang_getTranslationUnitCursor(unit), [](Cursor node, Cursor, CXClientData data) {
@@ -646,12 +649,14 @@ namespace brazier_lint {
 
                     auto& pass = *static_cast<Flow*>(data);
 
-                    pass.formatting_.collect(node);
-                    pass.naming_.check(node);
+                    pass.checks_.includes.collect(node);
+
+                    pass.checks_.formatting.collect(node);
+                    pass.checks_.naming.check(node);
 
                     if (pass.source_.path().extension() == ".hpp") {
-                        pass.documentation_.check(node, pass.source_, pass.results_);
-                        pass.header_.check(node, pass.source_, pass.tokens_, pass.results_);
+                        pass.checks_.documentation.check(node, pass.source_, pass.results_);
+                        pass.checks_.header.check(node, pass.source_, pass.tokens_, pass.results_);
                     }
 
                     pass.visit(node);
@@ -659,9 +664,10 @@ namespace brazier_lint {
                     return CXChildVisit_Recurse;
                 }, this);
 
-                documentation_.finish(source_, results_);
+                checks_.includes.check(unit, source_, tokens_, results_);
+                checks_.documentation.finish(source_, results_);
 
-                formatting_.check(source_, tokens_, results_);
+                checks_.formatting.check(source_, tokens_, results_);
             }
         };
 

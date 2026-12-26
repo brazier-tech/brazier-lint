@@ -122,16 +122,29 @@ if(BUILD_TESTS)
     set(SAMPLE "${CMAKE_CURRENT_BINARY_DIR}/test-inputs/project")
     file(WRITE "${SAMPLE}/build/ignored.cpp" "#error generated\n")
     file(WRITE "${SAMPLE}/vendor/ignored.hpp" "#error dependency\n")
-    file(WRITE "${SAMPLE}/include dir/marker.h" "#define MARKER 1\n")
+    file(WRITE "${SAMPLE}/vendor/include dir/marker.h" "#define MARKER 1\n")
     set(PROBE "#include <marker.h>\n#if !MARKER || VALUE != 42\n#error wrong command\n#endif\n")
-    file(WRITE "${SAMPLE}/Unit.cpp" "${TEST_LICENSE}${PROBE}")
+    file(WRITE "${SAMPLE}/Unit.cpp" "${TEST_LICENSE}#include \"Unit.hpp\"\n\n${PROBE}")
     file(WRITE "${SAMPLE}/Unit.hpp" "${TEST_LICENSE}#pragma once\n\n${PROBE}")
     file(WRITE "${SAMPLE}/Other.cpp" "${TEST_LICENSE}#if VALUE != 7\n#error wrong command\n#endif\n")
     file(WRITE "${SAMPLE}/build/compile_commands.json" "[
         {\"directory\":\"${SAMPLE}/build\",\"file\":\"../Unit.cpp\",
-         \"arguments\":[\"cl.exe\",\"/I../include dir\",\"/DVALUE=42\",\"/std:c++20\",\"/c\",\"../Unit.cpp\"]},
+         \"arguments\":[\"cl.exe\",\"/I../vendor/include dir\",\"/DVALUE=42\",\"/std:c++20\",\"/c\",\"../Unit.cpp\"]},
         {\"directory\":\"${SAMPLE}\",\"file\":\"Other.cpp\",\"command\":\"clang++ -DVALUE=7 -c Other.cpp\"}
     ]")
+
+    set(INCLUDE_SAMPLE "${CMAKE_CURRENT_BINARY_DIR}/test-inputs/includes")
+    file(WRITE "${INCLUDE_SAMPLE}/src/BadHeader.hpp" "struct Repeated {};\n")
+    file(WRITE "${INCLUDE_SAMPLE}/CMakeLists.txt" "")
+    file(WRITE "${INCLUDE_SAMPLE}/include/HttpServer.hpp" "#pragma once\nstruct HttpServer { void run(); };\n")
+    file(WRITE "${INCLUDE_SAMPLE}/include/Logger.hpp" "#pragma once\nstruct Logger {};\n")
+    file(WRITE "${INCLUDE_SAMPLE}/include/Types.hpp" "#pragma once\nstruct Type {};\n")
+    file(WRITE "${INCLUDE_SAMPLE}/include/Alias.hpp" "#pragma once\n#include \"Types.hpp\"\n")
+    file(WRITE "${INCLUDE_SAMPLE}/include/Unused.hpp" "#pragma once\nstruct Unused {};\n")
+    file(WRITE "${INCLUDE_SAMPLE}/vendor/boost/asio.hpp" "#pragma once\nstruct Io {};\n")
+    file(WRITE "${INCLUDE_SAMPLE}/vendor/algorithm" "#pragma once\nstruct Algorithm {};\n")
+    file(WRITE "${INCLUDE_SAMPLE}/vendor/vector" "#pragma once\nstruct Vector {};\n")
+    file(WRITE "${INCLUDE_SAMPLE}/vendor/Feature.hpp" "#pragma once\n#define FEATURE 42\n")
 
     add_executable(brazier_lint_tests ${TEST_SOURCES})
 
