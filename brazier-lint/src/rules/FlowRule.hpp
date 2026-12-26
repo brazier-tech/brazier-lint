@@ -15,6 +15,7 @@
 #include <set>
 #include <utility>
 
+#include "ClassRule.hpp"
 #include "DocumentationRule.hpp"
 #include "FormattingRule.hpp"
 #include "HeaderRule.hpp"

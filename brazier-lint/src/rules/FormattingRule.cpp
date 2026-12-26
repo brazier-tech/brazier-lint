@@ -395,7 +395,7 @@ namespace brazier_lint {
                     initializer_[begin] = true;
                 }
 
-                if (clang_isDeclaration(kind) && clang_getCursorSemanticParent(node).kind == CXCursor_TranslationUnit)
+                if (clang_isDeclaration(kind) && clang_getCursorLexicalParent(node).kind == CXCursor_TranslationUnit)
                     aligned(begin, 0);
             }
 

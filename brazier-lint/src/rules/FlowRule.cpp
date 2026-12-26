@@ -649,6 +649,7 @@ namespace brazier_lint {
 
                     auto& pass = *static_cast<Flow*>(data);
 
+                    ClassRule::check(node, pass.source_, pass.results_);
                     pass.checks_.includes.collect(node);
 
                     pass.checks_.formatting.collect(node);

@@ -211,5 +211,27 @@ still receive a warning. Macro includes have no literal delimiters to check. On 
 compiler error, resolved includes still receive layout, category and duplicate checks,
 but unused and missing-header diagnostics are suppressed.
 
-Pending: class layout,
-GitHub integration and PR file selection.
+## Class and struct layout
+
+ClassRule examines direct members in active class and struct definitions in both .cpp
+and .hpp files. Nested types have independent section state. Template parameters and
+base specifiers are not members. Forward declarations, unions and definitions generated
+by macros (including Google Test test classes) are skipped.
+
+| Code | Severity | Check |
+| --- | --- | --- |
+| BL-CLASS-ACCESS | Error | A nonempty class needs an explicit access label before its first member. |
+| BL-CLASS-ORDER | Warning | Explicit labels follow private, protected, public. Sections may be omitted. |
+| BL-CLASS-REPEAT | Warning | Each repeated explicit label is reported separately. |
+| BL-CLASS-GAP | Error | Each subsequent section needs a preceding blank line. |
+| BL-CLASS-START | Error | No blank line immediately after a label. |
+| BL-CLASS-EMPTY | Error | Every explicit section needs at least one declaration. |
+| BL-CLASS-FIELD | Warning | Fields, including static fields, precede methods in each section. |
+| BL-CLASS-MEMBER-GAP | Error | Separate consecutive documented field and method blocks with a blank line. |
+
+A struct may start with implicit public access. It does not count as an explicit
+label for order or repetition. A subsequent section still needs a blank line.
+BL-INDENT aligns access labels with the enclosing declaration and members four
+visual columns deeper. BL-DOC-GAP keeps header documentation attached to its declaration.
+
+Pending: GitHub integration and PR file selection.
