@@ -11,7 +11,6 @@
 #include <clang-c/Index.h>
 
 #include <algorithm>
-#include <cstdio>
 #include <memory>
 #include <set>
 #include <utility>
@@ -65,7 +64,7 @@ namespace brazier_lint {
 
         bool control(CXCursorKind kind) {
             return kind == CXCursor_IfStmt || kind == CXCursor_ForStmt || kind == CXCursor_CXXForRangeStmt
-                || kind == CXCursor_WhileStmt || kind == CXCursor_DoStmt || kind == CXCursor_SwitchStmt || kind == CXCursor_CXXTryStmt;
+                   || kind == CXCursor_WhileStmt || kind == CXCursor_DoStmt || kind == CXCursor_SwitchStmt || kind == CXCursor_CXXTryStmt;
         }
 
         struct Statement {
@@ -109,7 +108,7 @@ namespace brazier_lint {
 
             bool blank(unsigned line) const {
                 return line && line <= source_.lineCount() && !comment_lines_.contains(line)
-                    && source_.line(line).find_first_not_of(" \t") == std::string_view::npos;
+                       && source_.line(line).find_first_not_of(" \t") == std::string_view::npos;
             }
 
             bool separated(unsigned end, unsigned next) const {
@@ -629,8 +628,12 @@ namespace brazier_lint {
 
                     clang_getExpansionLocation(clang_getCursorLocation(node), &expanded, nullptr, nullptr, nullptr);
 
-                    if (expanded == static_cast<Flow*>(data)->main_file_ || !expanded)
-                        fprintf(stderr, "%s %u %u %p\n", value(clang_getCursorKindSpelling(node.kind)).c_str(), start(node).line, finish(node).line, expanded);
+                    if (!expanded && clang_isExpression(node.kind)) {
+                        const auto begin = clang_getRangeStart(clang_getCursorExtent(node));
+
+                        clang_getExpansionLocation(begin, &expanded, nullptr, nullptr, nullptr);
+                    }
+
                     if (expanded != static_cast<Flow*>(data)->main_file_)
                         return CXChildVisit_Continue;
 
@@ -638,6 +641,7 @@ namespace brazier_lint {
 
                     pass.formatting_.collect(node);
                     pass.naming_.check(node);
+
                     pass.visit(node);
 
                     return CXChildVisit_Recurse;
@@ -671,9 +675,8 @@ namespace brazier_lint {
         const auto count = static_cast<int>(args.size());
         const auto options = CXTranslationUnit_DetailedPreprocessingRecord;
 
-        std::unique_ptr<CXTranslationUnitImpl, decltype(&clang_disposeTranslationUnit)> unit(
-            clang_parseTranslationUnit(index.get(), path.c_str(), args.data(), count, &snapshot, 1, options),
-            clang_disposeTranslationUnit);
+        const auto parsed = clang_parseTranslationUnit(index.get(), path.c_str(), args.data(), count, &snapshot, 1, options);
+        std::unique_ptr<CXTranslationUnitImpl, decltype(&clang_disposeTranslationUnit)> unit(parsed, clang_disposeTranslationUnit);
 
         if (!unit) {
             findings.push_back({ source.path(), 1, 1, Severity::Error, "BL-CLANG", "Не удалось создать единицу трансляции Clang." });

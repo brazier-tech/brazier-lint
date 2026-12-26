@@ -8,9 +8,12 @@
 
 #include "brazier_lint/cli/Cli.hpp"
 
+#include "brazier_lint/cli/Project.hpp"
+
 #include <algorithm>
 #include <fstream>
 #include <ostream>
+#include <stdexcept>
 #include <string_view>
 #include <utility>
 
@@ -20,29 +23,35 @@
 
 namespace brazier_lint {
 
-    static int check_files(std::span<const char* const> files, std::ostream& output, std::ostream& errors) {
-        const auto delimiter = std::find_if(files.begin(), files.end(), [](std::string_view item) { return item == "--"; });
-        std::vector<std::string> flags;
+    namespace fs = std::filesystem;
 
-        if (delimiter != files.end()) {
-            flags.assign(delimiter + 1, files.end());
-            files = files.first(delimiter - files.begin());
+    static int check(std::span<const fs::path> files, fs::path directory, const CompileFlags& extra, std::ostream& output, std::ostream& errors) {
+        if (files.empty()) {
+            errors << "No .cpp or .hpp files found.\n";
+
+            return 2;
         }
 
-        if (files.empty())
-            return 2;
+        if (directory.empty())
+            directory = find_database(fs::absolute(files.front()).parent_path());
 
-        const Analyzer analyzer(std::move(flags));
+        if (directory.filename() == "compile_commands.json")
+            directory = directory.parent_path().empty() ? "." : directory.parent_path();
+
+        const auto database = read_database(directory);
+
+        if (!directory.empty())
+            output << "Compilation database: " << (directory / "compile_commands.json").string() << '\n';
+
         ConsoleReporter reporter(output);
 
         std::size_t checked = 0;
 
-        for (const auto file : files) {
-            const std::filesystem::path path(file);
+        for (const auto& path : files) {
             std::error_code status;
 
             if (!std::filesystem::is_regular_file(path, status)) {
-                errors << "Cannot read file: " << file << '\n';
+                errors << "Cannot read file: " << path << '\n';
 
                 continue;
             }
@@ -58,11 +67,16 @@ namespace brazier_lint {
             bytes.append(buffer, static_cast<std::size_t>(input.gcount()));
 
             if (input.bad() || !input.eof()) {
-                errors << "Cannot read file: " << file << '\n';
+                errors << "Cannot read file: " << path << '\n';
 
                 continue;
             }
 
+            auto flags = file_flags(database, path);
+
+            flags.insert(flags.end(), extra.begin(), extra.end());
+
+            const Analyzer analyzer(std::move(flags));
             const SourceContext source(path, std::move(bytes));
 
             reporter.report(analyzer.analyze(source));
@@ -74,8 +88,55 @@ namespace brazier_lint {
         return checked == files.size() ? result : 2;
     }
 
+    static int scan(std::span<const char* const> arguments, std::ostream& output, std::ostream& errors) {
+        const auto delimiter = std::find_if(arguments.begin(), arguments.end(), [](std::string_view item) { return item == "--"; });
+        CompileFlags extra;
+
+        if (delimiter != arguments.end())
+            extra.assign(delimiter + 1, arguments.end());
+
+        std::vector<fs::path> files;
+        fs::path directory;
+
+        std::string_view mode;
+
+        for (auto it = arguments.begin(); it != delimiter; ++it) {
+            const std::string_view arg = *it;
+
+            if (arg == "-p" || arg == "--build-dir") {
+                if (!directory.empty() || ++it == delimiter)
+                    throw std::invalid_argument("Expected one build directory after -p");
+
+                directory = *it;
+            }
+            else if (mode.empty() && (arg == "--file" || arg == "--files" || arg == "--all")) {
+                mode = arg;
+            }
+            else if (mode.empty() || arg.starts_with("-")) {
+                throw std::invalid_argument("Unsupported argument: " + std::string(arg));
+            }
+            else {
+                files.emplace_back(arg);
+            }
+        }
+
+        if (mode == "--all" && files.size() <= 1) {
+            const auto root = files.empty() ? fs::current_path() : files.front();
+
+            if (directory.empty())
+                directory = find_database(root);
+
+            files = project_files(root);
+        }
+        else if (mode.empty() || files.empty() || (mode != "--files" && files.size() != 1)) {
+            throw std::invalid_argument("Invalid number of arguments");
+        }
+
+        return check(files, directory, extra, output, errors);
+    }
+
     int run_cli(std::span<const char* const> arguments, std::ostream& output, std::ostream& errors) {
-        constexpr std::string_view USAGE = "Usage: brazier-lint --help | --version | --file PATH | --files PATH... [-- CLANG_FLAGS...]\n";
+        constexpr std::string_view USAGE = "Usage: brazier-lint (--file PATH | --files PATH... | --all [ROOT]) [-p BUILD_DIR] [-- CLANG_FLAGS...]\n";
 
         if (arguments.empty()) {
             errors << USAGE;
@@ -93,26 +154,21 @@ namespace brazier_lint {
 
         if (option == "--help" && arguments.size() == 1) {
             output << USAGE << "  --help     Show this help message\n  --version  Print the build version\n"
-                   << "  --file     Check one source file\n  --files    Check multiple source files\n"
-                   << "Checks: file layout, license, names and control flow. Pass -I, -D or -std after --.\n";
+            << "  --file     Check one source file\n  --files    Check multiple source files\n"
+            << "  --all      Recursively check project .cpp and .hpp files\n  -p         Select a compile_commands.json directory or file\n"
+            << "Checks: file layout, license, names, flow, functions, lambdas and formatting. Pass -I, -D or -std after --.\n";
 
             return 0;
         }
 
-        const bool single = arguments.size() == 2 || (arguments.size() > 2 && std::string_view(arguments[2]) == "--");
-
-        if ((option == "--file" && single) || (option == "--files" && arguments.size() >= 2))
-            return check_files(arguments.subspan(1), output, errors);
-
-        if (option == "--file" || option == "--files" || option == "--version" || option == "--help") {
-            errors << "Invalid number of arguments for " << option << '\n' << USAGE;
+        try {
+            return scan(arguments, output, errors);
+        }
+        catch (const std::exception& exception) {
+            errors << exception.what() << '\n' << USAGE;
 
             return 2;
         }
-
-        errors << "Unsupported argument: " << option << '\n' << USAGE;
-
-        return 2;
     }
 
 }

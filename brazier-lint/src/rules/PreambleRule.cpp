@@ -58,9 +58,7 @@ namespace brazier_lint {
 
         const auto end = check_license(source, findings);
 
-        const auto blank_after = [&](std::size_t number) {
-            return number < source.lineCount() && trim(source.line(number + 1)).empty();
-        };
+        const auto blank_after = [&](std::size_t number) { return number < source.lineCount() && trim(source.line(number + 1)).empty(); };
 
         if (end && end < source.lineCount() && !blank_after(end))
             findings.push_back({ source.path(), end + 1, 1, Severity::Error, "BL-LICENSE-GAP", "После лицензии нужна пустая строка." });

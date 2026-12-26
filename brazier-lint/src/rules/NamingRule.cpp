@@ -87,7 +87,7 @@ namespace brazier_lint {
 
         bool record(CXCursorKind kind) {
             return kind == CXCursor_StructDecl || kind == CXCursor_ClassDecl || kind == CXCursor_ClassTemplate
-                || kind == CXCursor_ClassTemplatePartialSpecialization || kind == CXCursor_UnionDecl;
+                   || kind == CXCursor_ClassTemplatePartialSpecialization || kind == CXCursor_UnionDecl;
         }
 
         bool is_constexpr(CXCursor node) {

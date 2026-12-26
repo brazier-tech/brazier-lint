@@ -214,8 +214,7 @@ void test(bool ready, int state) {
         EXPECT_EQ(results[0].code, "BL-CLANG");
     }
 
-    TEST(FlowTest, ChecksCoroutineExitAndNestedOutput) {
-        const std::string source = R"cpp(namespace std {
+    const std::string COROUTINE_TYPES = R"cpp(namespace std {
     template<class P = void> struct coroutine_handle {
         static coroutine_handle from_address(void*);
     };
@@ -244,7 +243,10 @@ struct Error {};
 int redirect(Error&);
 Awaiter handshake(int);
 void call();
-Task process() {
+)cpp";
+
+    TEST(FlowTest, ChecksCoroutineExitAndNestedOutput) {
+        const std::string source = COROUTINE_TYPES + R"cpp(Task process() {
     call();
     Error ec;
     co_await handshake(redirect(ec));
@@ -259,6 +261,30 @@ Task process() {
 
         EXPECT_EQ(count(results, "BL-OUTPUT-GAP"), 2);
         EXPECT_EQ(count(results, "BL-EXIT-GAP"), 1);
+    }
+
+    TEST(FlowTest, ChecksCoroutineLambdaAndAwaitArguments) {
+        const std::string source = COROUTINE_TYPES + R"cpp(template<class F> void run(F) {}
+void test() {
+    run([]() -> Task {
+        co_return;
+    });
+
+    run([]() -> Task {
+        co_await handshake(
+            1);
+
+        co_return;
+    });
+})cpp";
+        Diagnostics results;
+
+        FlowRule({ "-std=c++2b" }).check(SourceContext("Coroutine.cpp", source), results);
+
+        ASSERT_EQ(count(results, "BL-CLANG"), 0);
+
+        EXPECT_EQ(count(results, "BL-LAMBDA"), 1);
+        EXPECT_EQ(count(results, "BL-ARGUMENTS"), 1);
     }
 
     TEST(FlowTest, HandlesDocumentationAndLicenseSeparately) {

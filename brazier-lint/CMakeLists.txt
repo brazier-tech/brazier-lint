@@ -18,12 +18,23 @@ else()
     add_compile_options(-Wall -Wextra -Wpedantic)
 endif()
 
-set(CLANG_ROOT "" CACHE PATH "LLVM installation containing clang-c/Index.h and libclang")
-file(GLOB CLANG_TOOLS "$ENV{VCPKG_ROOT}/downloads/tools/clang/clang-*")
-list(SORT CLANG_TOOLS COMPARE NATURAL ORDER DESCENDING)
-set(CLANG_HINTS ${CLANG_ROOT} "$ENV{LLVM_ROOT}" "C:/Program Files/LLVM" ${CLANG_TOOLS})
-find_path(CLANG_INCLUDE_DIR clang-c/Index.h HINTS ${CLANG_HINTS} PATH_SUFFIXES include REQUIRED)
-find_library(CLANG_LIBRARY NAMES libclang clang HINTS ${CLANG_HINTS} PATH_SUFFIXES lib REQUIRED)
+if(VCPKG_MANIFEST_INSTALL AND VCPKG_INSTALLED_DIR)
+    set(LLVM_PREFIX "${VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}")
+    find_path(VCPKG_CLANG_INCLUDE clang-c/Index.h PATHS "${LLVM_PREFIX}/include" NO_DEFAULT_PATH REQUIRED)
+    find_library(VCPKG_CLANG_LIBRARY NAMES libclang clang PATHS "${LLVM_PREFIX}/lib" NO_DEFAULT_PATH REQUIRED)
+    set(CLANG_INCLUDE_DIR "${VCPKG_CLANG_INCLUDE}")
+    set(CLANG_LIBRARY "${VCPKG_CLANG_LIBRARY}")
+    if(WIN32)
+        find_file(VCPKG_CLANG_DLL libclang.dll PATHS "${LLVM_PREFIX}/bin" NO_DEFAULT_PATH REQUIRED)
+        set(CLANG_DLL "${VCPKG_CLANG_DLL}")
+    endif()
+else()
+    find_path(CLANG_INCLUDE_DIR clang-c/Index.h REQUIRED)
+    find_library(CLANG_LIBRARY NAMES libclang clang REQUIRED)
+    if(WIN32)
+        find_file(CLANG_DLL libclang.dll HINTS ${CMAKE_PREFIX_PATH} PATH_SUFFIXES bin REQUIRED)
+    endif()
+endif()
 
 add_library(Clang::C UNKNOWN IMPORTED)
 set_target_properties(Clang::C PROPERTIES
@@ -32,7 +43,6 @@ set_target_properties(Clang::C PROPERTIES
 )
 
 if(WIN32)
-    find_file(CLANG_DLL libclang.dll HINTS ${CLANG_HINTS} PATH_SUFFIXES bin REQUIRED)
     get_property(MULTI_CONFIG GLOBAL PROPERTY GENERATOR_IS_MULTI_CONFIG)
     set(CLANG_BIN "${CMAKE_CURRENT_BINARY_DIR}")
     if(MULTI_CONFIG)
@@ -43,6 +53,14 @@ if(WIN32)
         COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CLANG_DLL}" "${CLANG_BIN}"
         VERBATIM
     )
+endif()
+
+if(VCPKG_INSTALLED_DIR)
+    set(LLVM_TOOLS "${VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}/tools/llvm")
+    if(EXISTS "${LLVM_TOOLS}/lib/clang")
+        file(COPY "${LLVM_TOOLS}/lib/clang" DESTINATION "${CMAKE_CURRENT_BINARY_DIR}/lib")
+        install(DIRECTORY "${LLVM_TOOLS}/lib/clang" DESTINATION bin/lib)
+    endif()
 endif()
 
 file(GLOB_RECURSE PROJECT_SOURCES CONFIGURE_DEPENDS "src/*.cpp")
@@ -100,6 +118,20 @@ if(BUILD_TESTS)
     string(REPEAT "x" 146 LONG_LINE)
     file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/test-inputs/warning.cpp" "${TEST_LICENSE}int ${LONG_LINE};\n")
     file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/test-inputs/error.hpp" "${TEST_LICENSE}int value;\n")
+
+    set(SAMPLE "${CMAKE_CURRENT_BINARY_DIR}/test-inputs/project")
+    file(WRITE "${SAMPLE}/build/ignored.cpp" "#error generated\n")
+    file(WRITE "${SAMPLE}/vendor/ignored.hpp" "#error dependency\n")
+    file(WRITE "${SAMPLE}/include dir/marker.h" "#define MARKER 1\n")
+    set(PROBE "#include <marker.h>\n#if !MARKER || VALUE != 42\n#error wrong command\n#endif\n")
+    file(WRITE "${SAMPLE}/Unit.cpp" "${TEST_LICENSE}${PROBE}")
+    file(WRITE "${SAMPLE}/Unit.hpp" "${TEST_LICENSE}#pragma once\n\n${PROBE}")
+    file(WRITE "${SAMPLE}/Other.cpp" "${TEST_LICENSE}#if VALUE != 7\n#error wrong command\n#endif\n")
+    file(WRITE "${SAMPLE}/build/compile_commands.json" "[
+        {\"directory\":\"${SAMPLE}/build\",\"file\":\"../Unit.cpp\",
+         \"arguments\":[\"cl.exe\",\"/I../include dir\",\"/DVALUE=42\",\"/std:c++20\",\"/c\",\"../Unit.cpp\"]},
+        {\"directory\":\"${SAMPLE}\",\"file\":\"Other.cpp\",\"command\":\"clang++ -DVALUE=7 -c Other.cpp\"}
+    ]")
 
     add_executable(brazier_lint_tests ${TEST_SOURCES})
 

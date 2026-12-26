@@ -47,17 +47,19 @@ namespace brazier_lint {
 
         bool function(CXCursorKind kind) {
             return kind == CXCursor_FunctionDecl || kind == CXCursor_CXXMethod || kind == CXCursor_Constructor
-                || kind == CXCursor_Destructor || kind == CXCursor_FunctionTemplate || kind == CXCursor_ConversionFunction;
+                   || kind == CXCursor_Destructor || kind == CXCursor_FunctionTemplate || kind == CXCursor_ConversionFunction;
         }
 
         bool record(CXCursorKind kind) {
             return kind == CXCursor_ClassDecl || kind == CXCursor_StructDecl || kind == CXCursor_EnumDecl
-                || kind == CXCursor_UnionDecl || kind == CXCursor_ClassTemplate || kind == CXCursor_ClassTemplatePartialSpecialization;
+                   || kind == CXCursor_UnionDecl || kind == CXCursor_ClassTemplate || kind == CXCursor_ClassTemplatePartialSpecialization;
         }
 
         bool binary(Text word) {
-            return one_of(word, { "+", "-", "*", "/", "%", "&", "|", "^", "<<", ">>", "&&", "||", "==", "!=", "<", ">", "<=", ">=", "<=>",
-                                  "=", "+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", "<<=", ">>=", "and", "or", "xor" });
+            const bool assignment = one_of(word, { "=", "+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", "<<=", ">>=" });
+            const bool comparison = one_of(word, { "==", "!=", "<", ">", "<=", ">=", "<=>" });
+
+            return assignment || comparison || one_of(word, { "+", "-", "*", "/", "%", "&", "|", "^", "<<", ">>", "&&", "||", "and", "or", "xor" });
         }
 
         struct Region {
@@ -72,11 +74,12 @@ namespace brazier_lint {
             Diagnostics& findings_;
 
             std::vector<Index> mate_;
-            std::vector<Index> parent_;
+            std::vector<Index> base_;
             std::vector<bool> ignored_;
             std::vector<bool> block_;
             std::vector<bool> initializer_;
             std::vector<bool> lists_;
+            std::vector<Index> operands_;
             std::vector<bool> operators_;
             std::vector<bool> pointers_;
             std::set<std::pair<Index, Text>> issued_;
@@ -165,10 +168,8 @@ namespace brazier_lint {
                     if (text == "#" && leading(i))
                         directive = line(i);
 
-                    if (directive && line(i) > directive) {
-                        while (directive < line(i) && source_.line(directive).ends_with('\\'))
-                            ++directive;
-                    }
+                    while (directive && directive < line(i) && source_.line(directive).ends_with('\\'))
+                        ++directive;
 
                     if (line(i) == directive || ignored_[i]) {
                         ignored_[i] = true;
@@ -187,8 +188,6 @@ namespace brazier_lint {
                         }
                     }
 
-                    parent_[i] = stack.empty() ? NONE : stack.back();
-
                     if (one_of(text, { "(", "[", "{" }))
                         stack.push_back(i);
                 }
@@ -206,7 +205,7 @@ namespace brazier_lint {
                 block_[open] = true;
 
                 const auto close = mate_[open];
-                const auto base = indent(open);
+                const auto base = base_[open] == NONE ? indent(open) : base_[open];
 
                 if (open && end_line(open - 1) < line(open) && !ignored_[open - 1] && !one_of(word(open - 1), { "{", ";", "}", ":" }))
                     error(open, "BL-OPEN-BRACE", "Открывающая скобка должна быть на строке объявления.");
@@ -279,8 +278,10 @@ namespace brazier_lint {
 
                 const auto op = range(args.front()).last;
 
-                if (op > begin && op < end && binary(word(op)))
+                if (op > begin && op < end && binary(word(op))) {
                     operators_[op] = true;
+                    operands_[op] = std::min(operands_[op], begin);
+                }
             }
 
             void argument_list(Index open) {
@@ -289,11 +290,14 @@ namespace brazier_lint {
 
                 lists_[open] = true;
 
-                if (open && !one_of(word(open - 1), { "if", "while", "switch", "for", "catch", "return", "co_return" })) {
-                    if (line(open) != end_line(open - 1))
-                        error(open, "BL-CALL-SPACE", "Не переносите скобку после имени функции.");
-                    else
-                        spacing(open, false, "BL-CALL-SPACE", "Уберите пробел перед списком параметров или аргументов.");
+                if (!open || one_of(word(open - 1), { "if", "while", "switch", "for", "catch", "return", "co_return" }))
+                    return;
+
+                if (line(open) != end_line(open - 1)) {
+                    error(open, "BL-CALL-SPACE", "Не переносите скобку после имени функции.");
+                }
+                else {
+                    spacing(open, false, "BL-CALL-SPACE", "Уберите пробел перед списком параметров или аргументов.");
                 }
             }
 
@@ -323,13 +327,27 @@ namespace brazier_lint {
                 }
 
                 for (auto child : children(node)) {
+                    if (child.kind == CXCursor_UnexposedStmt) {
+                        const auto parts = children(child);
+
+                        if (parts.empty() || parts.front().kind != CXCursor_CompoundStmt)
+                            continue;
+
+                        child = parts.front();
+                    }
+
                     if (child.kind != CXCursor_CompoundStmt)
                         continue;
 
                     const auto open = range(child).first;
 
-                    if (open < end && word(open) == "{" && mate_[open] != NONE)
-                        bodies_.emplace_back(child, node.kind == CXCursor_LambdaExpr ? begin : NONE);
+                    if (open >= end || word(open) != "{" || mate_[open] == NONE)
+                        continue;
+
+                    bodies_.emplace_back(child, node.kind == CXCursor_LambdaExpr ? begin : NONE);
+
+                    if (node.kind == CXCursor_LambdaExpr)
+                        base_[open] = indent(expression(begin, mate_[open]).first);
                 }
             }
 
@@ -353,11 +371,16 @@ namespace brazier_lint {
                     callable(node, begin, end, name);
                 }
                 else if (kind == CXCursor_CallExpr) {
-                    if (word(end - 1) == ")" && mate_[end - 1] > begin && mate_[end - 1] != NONE)
-                        argument_list(mate_[end - 1]);
+                    const auto open = mate_[end - 1];
 
                     if (clang_Cursor_getNumArguments(node) == 2)
                         operation(node, begin, end);
+
+                    if (open != NONE && open > begin && word(open) == "(" && !operators_[open - 1])
+                        argument_list(open);
+
+                    if (open != NONE && word(open) == "{")
+                        initializer_[open] = true;
                 }
                 else if (kind == CXCursor_BinaryOperator || kind == CXCursor_CompoundAssignOperator) {
                     operation(node, begin, end);
@@ -401,7 +424,7 @@ namespace brazier_lint {
                     return;
 
                 if (line(i) != end_line(i - 1)) {
-                    const auto first = anchor(i);
+                    const auto first = std::min(anchor(i), operands_[i]);
 
                     if (first < i && column(first) != column(i))
                         error(i, "BL-ALIGN", "Выровняйте оператор по началу выражения, колонка " + std::to_string(column(first)) + ".");
@@ -450,6 +473,15 @@ namespace brazier_lint {
                 spacing(close, true, "BL-INIT", "В непустом списке нужен пробел перед }.");
             }
 
+            void keyword_gap(Index next, bool space, Text code, Text message) {
+                if (line(next - 1) != line(next)) {
+                    error(next, code, std::string(message));
+                }
+                else {
+                    spacing(next, space, code, message);
+                }
+            }
+
             void syntax() {
                 for (Index i = 0; i < tokens_.size(); ++i) {
                     if (ignored_[i])
@@ -461,13 +493,22 @@ namespace brazier_lint {
                         spacing(i + 1, true, "BL-COMMA", "После запятой нужен пробел.");
 
                     if (one_of(text, { "if", "while", "for", "switch", "catch" }) && word(i + 1) == "(")
-                        spacing(i + 1, true, "BL-KEYWORD", "Между ключевым словом и скобкой нужен пробел.");
+                        keyword_gap(i + 1, true, "BL-KEYWORD", "Между ключевым словом и скобкой нужен пробел.");
 
                     if (text == "template" && word(i + 1) == "<")
-                        spacing(i + 1, false, "BL-TEMPLATE", "Пишите template< без пробела.");
+                        keyword_gap(i + 1, false, "BL-TEMPLATE", "Пишите template< без пробела.");
 
                     if (text == "=" && !one_of(word(i - 1), { "operator", "[" }) && !one_of(word(i + 1), { "]", "," }))
                         operators_[i] = true;
+
+                    const bool type_end = one_of(word(i + 1), { ">", ">>", ";", ")", "," });
+                    const bool qualifier = one_of(word(i - 1), { ")", "...", "operator", "const", "volatile", "noexcept" });
+
+                    if (type_end && !qualifier && !operators_[i] && one_of(text, { "*", "&", "&&" }))
+                        spacing(i, false, "BL-POINTER", "Символ указателя или ссылки должен примыкать к типу.");
+
+                    if (one_of(text, { "else", "catch" }) && word(i - 1) == "}" && mate_[i - 1] != NONE)
+                        aligned(i, indent(mate_[i - 1]));
 
                     if (text == "{" && !block_[i] && (initializer_[i] || word(i - 1) == "="))
                         initialization(i);
@@ -483,10 +524,9 @@ namespace brazier_lint {
             Region expression(Index lambda, Index close) const {
                 Region result{ NONE, NONE };
 
-                for (const auto& region : statements_) {
+                for (const auto& region : statements_)
                     if (region.first <= lambda && region.last > close && (result.first == NONE || region.first > result.first))
                         result = region;
-                }
 
                 return result.first == NONE ? Region{ lambda, close + 1 } : result;
             }
@@ -527,6 +567,7 @@ namespace brazier_lint {
             void body(CXCursor compound, Index lambda) {
                 const auto open = range(compound).first;
                 const auto close = mate_[open];
+
                 const bool is_lambda = lambda != NONE;
 
                 if (open + 1 == close) {
@@ -542,32 +583,56 @@ namespace brazier_lint {
                 if (multiline && (!leading(close) || line(open + 1) == line(open)))
                     error(open, "BL-BODY-LAYOUT", "Начните тело с новой строки и выровняйте закрывающую скобку.");
 
+                if (!multiline) {
+                    spacing(open + 1, true, "BL-BODY-SPACE", "Добавьте пробел после {.");
+                    spacing(close, true, "BL-BODY-SPACE", "Добавьте пробел перед }.");
+                }
+
                 if (!is_lambda && source_.path().extension() != ".hpp")
                     return;
 
                 const auto region = is_lambda ? expression(lambda, close) : Region{ open, close + 1 };
                 const auto width = folded_width(region.first, region.last, open, close);
+
                 const auto code = is_lambda ? "BL-LAMBDA" : "BL-FUNCTION";
 
-                if (nodes.size() == 1 && width <= 150 && multiline)
+                const auto first = word(open + 1);
+                const bool structured = one_of(first, { "if", "for", "while", "switch", "do", "try", "{" });
+
+                if (nodes.size() == 1 && width <= 150 && multiline && !structured)
                     error(open, code, "Одна инструкция помещается в одну строку (" + std::to_string(width) + " из 150).");
 
                 if (!multiline && (nodes.size() > 1 || (width != NONE && width > 150)))
                     error(open, code, "Используйте многострочное тело.");
-
-                if (!multiline) {
-                    spacing(open + 1, true, "BL-BODY-SPACE", "Добавьте пробел после {.");
-                    spacing(close, true, "BL-BODY-SPACE", "Добавьте пробел перед }.");
-                }
             }
 
         public:
             Layout(const SourceContext& source, const std::vector<Token>& tokens, Diagnostics& findings)
-                : source_(source), tokens_(tokens), findings_(findings), mate_(tokens.size(), NONE), parent_(tokens.size(), NONE),
+                : source_(source), tokens_(tokens), findings_(findings), mate_(tokens.size(), NONE), base_(tokens.size(), NONE),
                   ignored_(tokens.size()), block_(tokens.size()), initializer_(tokens.size()), lists_(tokens.size()),
-                  operators_(tokens.size()), pointers_(tokens.size()) {}
+                  operands_(tokens.size(), NONE), operators_(tokens.size()), pointers_(tokens.size()) {}
 
             void run(const std::vector<CXCursor>& nodes) {
+                if (nodes.empty())
+                    return;
+
+                const auto unit = clang_Cursor_getTranslationUnit(nodes.front());
+                const auto path = std::filesystem::absolute(source_.path()).string();
+
+                auto* skipped = clang_getSkippedRanges(unit, clang_getFile(unit, path.c_str()));
+
+                if (skipped) {
+                    for (unsigned i = 0; i < skipped->count; ++i) {
+                        const auto begin = index(offset(clang_getRangeStart(skipped->ranges[i])));
+                        const auto end = index(offset(clang_getRangeEnd(skipped->ranges[i])));
+
+                        if (begin < end)
+                            std::fill(ignored_.begin() + begin, ignored_.begin() + end, true);
+                    }
+
+                    clang_disposeSourceRangeList(skipped);
+                }
+
                 pair_tokens();
 
                 for (auto node : nodes)
@@ -583,7 +648,14 @@ namespace brazier_lint {
     }
 
     void FormattingRule::collect(CXCursor node) {
-        nodes_.push_back(node);
+        const auto kind = node.kind;
+        const bool block = kind == CXCursor_CompoundStmt || kind == CXCursor_LambdaExpr;
+
+        const bool op = kind == CXCursor_BinaryOperator || kind == CXCursor_CompoundAssignOperator;
+        const bool expression = kind == CXCursor_CallExpr || kind == CXCursor_InitListExpr;
+
+        if (block || op || expression || clang_isDeclaration(kind))
+            nodes_.push_back(node);
     }
 
     void FormattingRule::check(const SourceContext& source, const std::vector<Token>& tokens, Diagnostics& findings) const {

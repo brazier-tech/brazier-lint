@@ -5,20 +5,23 @@ This build combines file checks with libclang token and AST analysis. A successf
 
 ## Usage
 
-Use an LLVM SDK with clang-c/Index.h, its libclang import library and its runtime DLL.
-On Windows use the same architecture as the executable. Prefer a version compatible with
-the target standard library (MSVC 14.52 requires Clang 22 or later). CMake also searches
-LLVM_ROOT and the vcpkg tools cache. Use a fresh build directory when changing SDKs.
-
-From a Visual Studio developer shell with VCPKG_ROOT set:
+The Windows Ninja presets use the vcpkg manifest for GoogleTest and LLVM with Clang.
+Use an x64 Visual Studio developer shell with VCPKG_ROOT set. The first configure may build
+LLVM from source. Use a fresh CMake cache when migrating from an external SDK.
 
 ~~~powershell
-cmake --preset x64-debug -DCLANG_ROOT=C:/path/to/llvm
-cmake --build out/build/x64-debug
-cmake --build out/build/x64-debug --target check
-out/build/x64-debug/brazier-lint.exe --files src/core/Analyzer.cpp include/brazier_lint/core/Analyzer.hpp -- -Iinclude -std=c++20
+cmake --preset x64-release
+cmake --build out/build/x64-release
+cmake --build out/build/x64-release --target check
+$lint = ".\\out\\build\\x64-release\\brazier-lint.exe"
+& $lint --all
+& $lint --all ..\\another-project -p ..\\another-project\\build
+& $lint --files src/core/Analyzer.cpp include/brazier_lint/core/Analyzer.hpp
 ~~~
 
+`--all [ROOT]` defaults to the current directory and checks .cpp and .hpp files in sorted order.
+It skips symlinks, hidden directories, CMake build trees, out, build, build-*, cmake-build-*,
+CMakeFiles, vcpkg_installed, vendor, external, third_party, _deps and node_modules.
 Use --file PATH for a single file. Findings go to stdout in file:line:column order within each file.
 Input errors go to stderr. Exit status 0 includes warnings only or a clean run, 1 means rule errors,
 and 2 means invalid arguments or an unreadable input. Input errors take priority over rule errors.
@@ -82,7 +85,19 @@ Diagnostics own their paths and messages. Test positive and negative cases using
 FlowRule parses each snapshot as C++20 with the libclang C API. Supply trusted compiler flags
 after --, for example -- -Iinclude -DMY_FEATURE=1 -std=c++23. Use -std=c++2b for Clang 15.
 Use -resource-dir=PATH if Clang cannot locate its builtin headers. Flags apply to all inputs.
-No compile_commands.json auto-discovery is performed yet. Run from the project directory.
+Generate compile_commands.json in the project being checked, for example with
+`cmake -S . -B build -G Ninja -DCMAKE_EXPORT_COMPILE_COMMANDS=ON`.
+Discovery starts at ROOT or the first input file's directory. It checks ancestors up to the
+repository root and looks in build, out/build, out and their immediate subdirectories
+as well as cmake-build-* at the starting directory and project roots. The newest nested
+database wins when several configurations are available. The selected path is printed.
+Use `-p` or `--build-dir` to select a directory or the JSON file explicitly.
+
+The first matching command supplies include paths, macros, language standard and selected
+target options. Relative include paths use that command's working directory. Commands are
+never executed. Compiler wrappers, PCH and arbitrary driver options are not reproduced.
+Headers without an entry prefer a same-stem .cpp, then shared directory names.
+Without a database or matching source command the default is C++20. Flags after -- come last.
 Headers are checked as standalone inputs. Only active code in the main file is analyzed.
 The first compiler error produces BL-CLANG and stops flow checks for that input. File checks still run.
 
@@ -107,5 +122,34 @@ call taking it via mutable lvalue reference or its address via mutable pointer, 
 calls. This is a type-based approximation. It cannot prove the callee writes the argument.
 Dependent templates, indirect calls and macros can obscure the source structure.
 
-Pending: full alignment, signatures, lambda layout, Doxygen completeness, class layout,
-header implementation and include checks, GitHub integration and PR file selection.
+## Formatting, functions and lambdas
+
+FormattingRule uses tokens from the shared Clang translation unit. It checks the original file
+without reformatting it. Preprocessor directives, inactive branches and literal contents are not
+treated as formatting tokens. File-level whitespace checks still apply to all physical lines.
+
+| IDs | Checks |
+| --- | --- |
+| BL-INDENT | Four-column nesting, namespace contents and closing braces. Tabs use visual columns. |
+| BL-NAMESPACE-START, BL-NAMESPACE-END | Blank lines inside namespace boundaries. |
+| BL-OPEN-BRACE, BL-BRACE-SPACE | Opening braces stay on the declaration line with a preceding space. |
+| BL-KEYWORD, BL-TEMPLATE, BL-COMMA | Control keyword, template and comma spacing. |
+| BL-POINTER, BL-INIT | Pointer/reference declarators and empty or nonempty brace initializers. |
+| BL-OPERATOR, BL-OPERATOR-BREAK, BL-ALIGN | Binary operator spacing, leading operators and continuation alignment. |
+| BL-CALL-SPACE, BL-ARGUMENTS | Function and call parentheses, nested argument lists and lambda parameters. |
+| BL-EMPTY-BODY, BL-BODY-LAYOUT, BL-BODY-SPACE | Empty bodies, multiline boundaries and compact body spacing. |
+| BL-LAMBDA, BL-FUNCTION | Required body form based on statement count and the projected one-line width. |
+
+All these diagnostics are errors. An actual line over 150 columns still produces BL-LENGTH
+as a warning. A long parameter list alone does not permit a break after a comma. Expressions
+inside an argument may wrap before an aligned binary operator. Nested calls and lambda bodies
+are checked separately.
+
+The 150-column threshold includes the indentation, surrounding expression and trailing syntax.
+A single statement must fit on one line when possible for lambdas and header definitions.
+A condition or loop requiring its own body line takes priority over folding. Comments and
+multiline literals that cannot be folded safely suppress the short-body suggestion. A short
+function definition in a .cpp file may remain multiline. Empty bodies use {} in both file types.
+
+Pending: Doxygen completeness, class layout, header implementation and include checks,
+GitHub integration and PR file selection.

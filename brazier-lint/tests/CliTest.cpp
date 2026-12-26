@@ -105,3 +105,37 @@ TEST(CliTest, RequiresFileArguments) {
     EXPECT_EQ(brazier_lint::run_cli(args, output, errors), 2);
     EXPECT_FALSE(errors.str().empty());
 }
+
+TEST(CliTest, DiscoversBuildAndChecksOnlyProjectFiles) {
+    std::ostringstream output;
+    std::ostringstream errors;
+
+    const char* args[] = { "--all", TEST_INPUT_DIR "/project" };
+
+    EXPECT_EQ(brazier_lint::run_cli(args, output, errors), 0) << output.str() << errors.str();
+    EXPECT_NE(output.str().find("Files checked: 3, errors: 0"), std::string::npos);
+
+    EXPECT_NE(output.str().find("compile_commands.json"), std::string::npos);
+}
+
+TEST(CliTest, AcceptsDatabaseFileAndAppendsManualFlags) {
+    std::ostringstream output;
+    std::ostringstream errors;
+
+    const char* db = TEST_INPUT_DIR "/project/build/compile_commands.json";
+
+    const char* args[] = { "-p", db, "--file", TEST_INPUT_DIR "/project/Unit.hpp", "--", "-UVALUE" };
+
+    EXPECT_EQ(brazier_lint::run_cli(args, output, errors), 1) << output.str();
+    EXPECT_NE(output.str().find("wrong command"), std::string::npos);
+}
+
+TEST(CliTest, RejectsMissingExplicitDatabase) {
+    std::ostringstream output;
+    std::ostringstream errors;
+
+    const char* args[] = { "--all", TEST_INPUT_DIR "/project", "-p", TEST_INPUT_DIR "/missing" };
+
+    EXPECT_EQ(brazier_lint::run_cli(args, output, errors), 2);
+    EXPECT_NE(errors.str().find("compile_commands.json"), std::string::npos);
+}

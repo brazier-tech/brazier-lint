@@ -26,7 +26,7 @@ namespace brazier_lint {
             }
 
             output_ << finding.file.string() << ':' << finding.line << ':' << finding.column
-                    << (error ? ": error [" : ": warning [") << finding.code << "] " << finding.message << '\n';
+            << (error ? ": error [" : ": warning [") << finding.code << "] " << finding.message << '\n';
         }
     }
 

@@ -1,8 +1,13 @@
 {
   "name": "brazier-lint",
   "version": "0.1.0",
-  "builtin-baseline": "f2e1c41da38c71be74ef48684666991929b45418",
+  "builtin-baseline": "86ca3afa1af6ac43be1ecebd4245aa129a82b278",
   "dependencies": [
-    "gtest"
+    "gtest",
+    {
+      "name": "llvm",
+      "default-features": false,
+      "features": ["clang", "target-x86"]
+    }
   ]
 }
