@@ -17,6 +17,7 @@
 
 #include "DocumentationRule.hpp"
 #include "FormattingRule.hpp"
+#include "HeaderRule.hpp"
 #include "NamingRule.hpp"
 
 namespace brazier_lint {
@@ -83,6 +84,7 @@ namespace brazier_lint {
         class Flow {
         private:
             DocumentationRule documentation_;
+            HeaderRule header_;
             NamingRule naming_;
             FormattingRule formatting_;
             const SourceContext& source_;
@@ -647,8 +649,10 @@ namespace brazier_lint {
                     pass.formatting_.collect(node);
                     pass.naming_.check(node);
 
-                    if (pass.source_.path().extension() == ".hpp")
+                    if (pass.source_.path().extension() == ".hpp") {
                         pass.documentation_.check(node, pass.source_, pass.results_);
+                        pass.header_.check(node, pass.source_, pass.tokens_, pass.results_);
+                    }
 
                     pass.visit(node);
 

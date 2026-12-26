@@ -131,7 +131,8 @@ void run() { throw 1; }
 /** @brief Stops. */
 void stop() { auto f = [] { throw 1; }; })cpp");
 
-        EXPECT_TRUE(issues.empty());
+        EXPECT_EQ(hits(issues, "BL-HEADER"), 2);
+        EXPECT_EQ(issues.size(), 2u);
     }
 
     TEST(DocumentationTest, AcceptsLineSeries) {

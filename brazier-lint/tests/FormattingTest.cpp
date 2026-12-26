@@ -171,7 +171,7 @@ namespace {
         EXPECT_EQ(hits(format(sample, "Sample.hpp"), "BL-FUNCTION"), 1);
         EXPECT_EQ(hits(format("struct Service {\n    int port() const {\n        return 42;\n    }\n};", "Service.hpp"), "BL-FUNCTION"), 1);
 
-        clean(format("/** @brief Reads. @return Result. */\nint f() { return 42; }", "Sample.hpp"));
+        clean(format("/** @brief Reads. @return Result. */\nconstexpr int f() { return 42; }", "Sample.hpp"));
     }
 
     TEST(FormattingTest, MultiStatementFunctionsAndLambdas) {
@@ -235,7 +235,7 @@ namespace {
     }
 
     TEST(FormattingTest, ShortHeaderThresholdCountsSignature) {
-        const std::string before = "const char* name() { return \"";
+        const std::string before = "constexpr const char* name() { return \"";
         const std::string after = "\"; }";
 
         const std::string exact(150 - before.size() - after.size(), 'a');
@@ -245,9 +245,9 @@ namespace {
         clean(format(doc + before + exact + after, "Name.hpp"));
 
         EXPECT_EQ(hits(format(before + exact + "x" + after, "Name.hpp"), "BL-FUNCTION"), 1);
-        EXPECT_EQ(hits(format("const char* name() {\n    return \"" + exact + "\";\n}", "Name.hpp"), "BL-FUNCTION"), 1);
+        EXPECT_EQ(hits(format("constexpr const char* name() {\n    return \"" + exact + "\";\n}", "Name.hpp"), "BL-FUNCTION"), 1);
 
-        clean(format(doc + "const char* name() {\n    return \"" + exact + "x\";\n}", "Name.hpp"));
+        clean(format(doc + "constexpr const char* name() {\n    return \"" + exact + "x\";\n}", "Name.hpp"));
     }
 
     TEST(FormattingTest, BraceDoesNotMoveOffSignature) {

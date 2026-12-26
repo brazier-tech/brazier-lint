@@ -167,5 +167,19 @@ BL-DOC-THROWS is a warning for explicit throws visible in the header or a litera
 `noexcept(false)`. It does not infer exceptions from calls, separate definitions,
 nested lambdas or try blocks. Other documentation findings are errors.
 
-Pending: class layout, header implementation and include checks,
+## Header definitions
+
+BL-HEADER is a review warning for non-template function and method bodies in .hpp
+files, including getters, setters, empty ordinary methods, operators, constructors
+and destructors. Explicit inline definitions receive advice to reconsider inline
+when moving the implementation. Implicit inline status does not suppress the warning.
+
+Declarations, type definitions, field initializers, aliases, concepts, = default,
+= delete and pure declarations without bodies are allowed. Function templates,
+members of class templates, constexpr and consteval definitions, and empty virtual
+methods (including overrides) are exempt. A destructor with a written body still
+counts as a destructor. BL-FUNCTION checks layout independently, including for
+definitions exempt from BL-HEADER. No source is rewritten.
+
+Pending: class layout and include checks,
 GitHub integration and PR file selection.
