@@ -17,7 +17,6 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
-set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 
 if(WIN32)
     add_compile_definitions(WIN32_LEAN_AND_MEAN NOMINMAX)
@@ -29,58 +28,11 @@ else()
     add_compile_options(-Wall -Wextra -Wpedantic)
 endif()
 
-if(VCPKG_MANIFEST_INSTALL AND VCPKG_INSTALLED_DIR)
-    set(LLVM_PREFIX "${VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}")
-    find_path(VCPKG_CLANG_INCLUDE clang-c/Index.h PATHS "${LLVM_PREFIX}/include" NO_DEFAULT_PATH REQUIRED)
-    find_library(VCPKG_CLANG_LIBRARY NAMES libclang clang PATHS "${LLVM_PREFIX}/lib" NO_DEFAULT_PATH REQUIRED)
-    set(CLANG_INCLUDE_DIR "${VCPKG_CLANG_INCLUDE}")
-    set(CLANG_LIBRARY "${VCPKG_CLANG_LIBRARY}")
-    if(WIN32)
-        find_file(VCPKG_CLANG_DLL libclang.dll PATHS "${LLVM_PREFIX}/bin" NO_DEFAULT_PATH REQUIRED)
-        set(CLANG_DLL "${VCPKG_CLANG_DLL}")
-    endif()
-else()
-    find_path(CLANG_INCLUDE_DIR clang-c/Index.h REQUIRED)
-    find_library(CLANG_LIBRARY NAMES libclang clang REQUIRED)
-    if(WIN32)
-        find_file(CLANG_DLL libclang.dll HINTS ${CMAKE_PREFIX_PATH} PATH_SUFFIXES bin REQUIRED)
-    endif()
-endif()
-
 include(cmake/CheckClang.cmake)
-check_clang_runtime()
-
-add_library(Clang::C UNKNOWN IMPORTED)
-set_target_properties(Clang::C PROPERTIES
-    IMPORTED_LOCATION "${CLANG_LIBRARY}"
-    INTERFACE_INCLUDE_DIRECTORIES "${CLANG_INCLUDE_DIR}"
-)
-
-if(WIN32)
-    get_property(MULTI_CONFIG GLOBAL PROPERTY GENERATOR_IS_MULTI_CONFIG)
-    set(CLANG_BIN "${CMAKE_CURRENT_BINARY_DIR}")
-    if(MULTI_CONFIG)
-        string(APPEND CLANG_BIN "/$<CONFIG>")
-    endif()
-    add_custom_target(clang_runtime
-        COMMAND ${CMAKE_COMMAND} -E make_directory "${CLANG_BIN}"
-        COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CLANG_DLL}" "${CLANG_BIN}"
-        VERBATIM
-    )
-endif()
-
-if(VCPKG_INSTALLED_DIR)
-    set(LLVM_TOOLS "${VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}/tools/llvm")
-    if(EXISTS "${LLVM_TOOLS}/lib/clang")
-        file(COPY "${LLVM_TOOLS}/lib/clang" DESTINATION "${CMAKE_CURRENT_BINARY_DIR}/lib")
-        install(DIRECTORY "${LLVM_TOOLS}/lib/clang" DESTINATION bin/lib)
-    endif()
-endif()
 
 file(GLOB_RECURSE PROJECT_SOURCES CONFIGURE_DEPENDS "src/*.cpp")
 
 add_library(brazier_lint_core STATIC ${PROJECT_SOURCES})
-add_library(brazier::lint ALIAS brazier_lint_core)
 
 target_link_libraries(brazier_lint_core PRIVATE Clang::C)
 if(WIN32)
@@ -108,6 +60,10 @@ if(BUILD_APP)
         install(FILES "${CLANG_DLL}" DESTINATION bin)
     endif()
 
+    if(CLANG_RESOURCES)
+        install(DIRECTORY "${CLANG_RESOURCES}" DESTINATION lib)
+    endif()
+
     install(TARGETS brazier-lint
         RUNTIME DESTINATION bin
     )
@@ -116,8 +72,6 @@ endif()
 option(BUILD_TESTS "Build tests" ON)
 
 if(BUILD_TESTS)
-    message(STATUS "Building tests")
-
     find_package(GTest CONFIG REQUIRED)
 
     file(GLOB_RECURSE TEST_SOURCES CONFIGURE_DEPENDS
@@ -181,4 +135,17 @@ if(BUILD_TESTS)
     )
 
     message(STATUS "Tests configured. Run 'cmake --build . --target check' to run tests")
+endif()
+
+if(BUILD_APP AND CLANG_RESOURCES)
+    if(WIN32)
+        include(cmake/WindowsPackage.cmake)
+    elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        include(cmake/LinuxPackage.cmake)
+    endif()
+
+    install(FILES "${PROJECT_SOURCE_DIR}/../LICENSE" "${PROJECT_SOURCE_DIR}/../COPYING" DESTINATION .)
+    install(FILES cmake/LLVM-LICENSE.txt DESTINATION licenses RENAME LLVM.txt)
+    set(CPACK_INCLUDE_TOPLEVEL_DIRECTORY OFF)
+    include(CPack)
 endif()

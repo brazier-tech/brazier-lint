@@ -9,7 +9,7 @@ function(check_clang_version description)
         message(FATAL_ERROR
             "BrazierLint requires Clang >= ${BRAZIER_MIN_CLANG_VERSION}. Found Clang ${found}.\n"
             "Library: ${runtime}\n"
-            "Use a compatible LLVM SDK or the vcpkg manifest and configure with a fresh CMake cache.")
+            "Use a compatible LLVM SDK and configure with a fresh CMake cache.")
     endif()
     message(STATUS "BrazierLint: libclang ${found} (${runtime})")
 endfunction()
@@ -46,3 +46,42 @@ function(check_clang_runtime)
     endif()
     check_clang_version("${version_text}")
 endfunction()
+
+if(WIN32 AND CMAKE_SIZEOF_VOID_P EQUAL 8 AND
+   (CMAKE_CXX_COMPILER_ARCHITECTURE_ID MATCHES "^(x64|X64|AMD64)$" OR
+    (NOT CMAKE_CXX_COMPILER_ARCHITECTURE_ID AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(AMD64|amd64|x86_64)$")))
+    include("${CMAKE_CURRENT_LIST_DIR}/WindowsClang.cmake")
+elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_SIZEOF_VOID_P EQUAL 8 AND
+       CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|amd64|AMD64)$")
+    include("${CMAKE_CURRENT_LIST_DIR}/LinuxClang.cmake")
+else()
+    find_path(CLANG_INCLUDE_DIR clang-c/Index.h REQUIRED)
+    find_library(CLANG_LIBRARY NAMES libclang clang REQUIRED)
+    if(WIN32)
+        find_file(CLANG_DLL libclang.dll HINTS ${CMAKE_PREFIX_PATH} PATH_SUFFIXES bin REQUIRED)
+    endif()
+endif()
+
+check_clang_runtime()
+
+add_library(Clang::C UNKNOWN IMPORTED)
+set_target_properties(Clang::C PROPERTIES
+    IMPORTED_LOCATION "${CLANG_LIBRARY}"
+    INTERFACE_INCLUDE_DIRECTORIES "${CLANG_INCLUDE_DIR}"
+)
+
+if(WIN32)
+    set(CLANG_BIN "${CMAKE_CURRENT_BINARY_DIR}")
+    if(CMAKE_CONFIGURATION_TYPES)
+        string(APPEND CLANG_BIN "/$<CONFIG>")
+    endif()
+    add_custom_target(clang_runtime
+        COMMAND ${CMAKE_COMMAND} -E make_directory "${CLANG_BIN}"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CLANG_DLL}" "${CLANG_BIN}"
+        VERBATIM
+    )
+endif()
+
+if(CLANG_RESOURCES)
+    file(COPY "${CLANG_RESOURCES}" DESTINATION "${CMAKE_CURRENT_BINARY_DIR}/lib")
+endif()
