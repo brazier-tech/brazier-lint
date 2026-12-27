@@ -142,6 +142,8 @@ if(BUILD_APP AND CLANG_RESOURCES)
         include(cmake/WindowsPackage.cmake)
     elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
         include(cmake/LinuxPackage.cmake)
+    elseif(APPLE)
+        include(cmake/MacOSPackage.cmake)
     endif()
 
     install(FILES "${PROJECT_SOURCE_DIR}/../LICENSE" "${PROJECT_SOURCE_DIR}/../COPYING" DESTINATION .)

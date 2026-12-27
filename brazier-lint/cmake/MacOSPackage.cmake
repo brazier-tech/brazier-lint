@@ -1,0 +1,6 @@
+target_link_options(brazier-lint PRIVATE "-Wl,-headerpad_max_install_names")
+set_target_properties(brazier-lint PROPERTIES INSTALL_RPATH "@executable_path/../lib")
+install(CODE "set(build_exe [[$<TARGET_FILE:brazier-lint>]])")
+install(SCRIPT "${CMAKE_CURRENT_LIST_DIR}/BundleMacOS.cmake")
+set(CPACK_GENERATOR TGZ)
+set(CPACK_PACKAGE_FILE_NAME "brazier-lint-macos-arm64")
