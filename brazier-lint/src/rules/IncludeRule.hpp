@@ -9,7 +9,6 @@
 #pragma once
 
 #include <algorithm>
-#include <set>
 #include <span>
 #include <string_view>
 
@@ -17,24 +16,21 @@
 
 namespace brazier_lint {
 
-    /** @brief Tracks active includes and references during the shared AST walk. */
+    /** @brief Tracks active includes during the shared AST walk. */
     class IncludeRule {
     private:
         /** @brief Direct inclusion directives in source order. */
         std::vector<CXCursor> directives_;
 
-        /** @brief Files that provide declarations or macros used by the main file. */
-        std::set<CXFile> used_;
-
     public:
         /**
-         * @brief Records an include or symbol reference in the main file.
+         * @brief Records a direct inclusion directive in the main file.
          * @param node Main-file cursor.
          */
         void collect(CXCursor node);
 
         /**
-         * @brief Checks project ownership, layout, duplication and usage.
+         * @brief Checks project ownership, layout and duplicate includes.
          * @param unit Live translation unit for the current snapshot.
          * @param source Source file under review.
          * @param tokens Main-file tokens without comments.

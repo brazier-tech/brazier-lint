@@ -19,7 +19,7 @@ namespace brazier_lint {
             const auto width = SourceContext::visualWidth(text);
 
             if (width > LINE_LIMIT) {
-                const auto message = "Длина строки " + std::to_string(width) + " колонок при рекомендуемом максимуме 150.";
+                const auto message = "Line length is " + std::to_string(width) + " columns. The recommended limit is 150.";
 
                 findings.push_back({ source.path(), number, 151, Severity::Warning, "BL-LENGTH", message });
             }
@@ -30,20 +30,20 @@ namespace brazier_lint {
             if (length < text.size()) {
                 const auto column = SourceContext::visualWidth(text.substr(0, length)) + 1;
 
-                findings.push_back({ source.path(), number, column, Severity::Error, "BL-TRAILING", "Удалите пробелы и табы в конце строки." });
+                findings.push_back({ source.path(), number, column, Severity::Error, "BL-TRAILING", "Remove trailing spaces and tabs." });
             }
 
             blank_count = length == 0 ? blank_count + 1 : 0;
 
             if (blank_count == 2)
-                findings.push_back({ source.path(), number, 1, Severity::Error, "BL-BLANK", "Оставьте не более одной пустой строки подряд." });
+                findings.push_back({ source.path(), number, 1, Severity::Error, "BL-BLANK", "Keep at most one consecutive blank line." });
         }
 
         if (!source.bytes().ends_with('\n') || blank_count > 0) {
             const auto number = source.lineCount() == 0 ? 1 : source.lineCount();
             const auto column = source.lineCount() == 0 ? 1 : SourceContext::visualWidth(source.line(number)) + 1;
 
-            findings.push_back({ source.path(), number, column, Severity::Error, "BL-EOF", "В конце файла нужен один LF или CRLF." });
+            findings.push_back({ source.path(), number, column, Severity::Error, "BL-EOF", "End the file with a single LF or CRLF." });
         }
     }
 

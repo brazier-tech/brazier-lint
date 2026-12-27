@@ -8,46 +8,19 @@
 
 #pragma once
 
-#include <iosfwd>
-
-#include "brazier_lint/core/Diagnostic.hpp"
+#include "Reporter.hpp"
 
 namespace brazier_lint {
 
-    /** @brief Prints compiler-style diagnostics and a summary for a single run. */
-    class ConsoleReporter {
-    private:
-        /** @brief Destination supplied by the caller. */
-        std::ostream& output_;
-
-        /** @brief Number of blocking findings. */
-        std::size_t errors_ = 0;
-
-        /** @brief Number of advisory findings. */
-        std::size_t warnings_ = 0;
-
+    /** @brief Writes compiler-style diagnostics and totals. */
+    class ConsoleReporter final : public Reporter {
     public:
         /**
-         * @brief Starts a report.
-         *
-         * @param output Destination for diagnostics.
+         * @brief Renders compiler-style diagnostics and totals.
+         * @param report File results and totals.
+         * @param output Destination stream.
          */
-        explicit ConsoleReporter(std::ostream& output);
-
-        /**
-         * @brief Prints the findings for one file.
-         *
-         * @param findings Ordered rule results.
-         */
-        void report(const Diagnostics& findings);
-
-        /**
-         * @brief Prints totals and indicates whether any checks failed.
-         *
-         * @param checked Number of files successfully read.
-         * @return One for blocking findings or zero otherwise.
-         */
-        [[nodiscard]] int finish(std::size_t checked) const;
+        void write(const Report& report, std::ostream& output) const override;
     };
 
 }

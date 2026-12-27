@@ -30,14 +30,6 @@ namespace brazier_lint {
             return result;
         }
 
-        CXFile file_at(CXSourceLocation location) {
-            CXFile file{};
-
-            clang_getExpansionLocation(location, &file, nullptr, nullptr, nullptr);
-
-            return file;
-        }
-
         bool standard_header(const std::string& name) {
             static constexpr std::string_view HEADERS = " algorithm any array atomic barrier bit bitset cassert cctype cerrno cfenv cfloat charconv "
                 " chrono cinttypes climits clocale cmath "
@@ -52,40 +44,6 @@ namespace brazier_lint {
                 " stdnoreturn.h complex.h tgmath.h ccomplex ciso646 cstdalign cstdbool ctgmath ";
 
             return HEADERS.find(" " + name + " ") != HEADERS.npos;
-        }
-
-        bool standard_use(const std::string& header, std::span<const Token> tokens) {
-            static constexpr std::pair<std::string_view, std::string_view> SYMBOLS[] = {
-                { "algorithm", " sort stable_sort lower_bound upper_bound binary_search min max clamp find find_if count count_if "
-                               " copy copy_if remove remove_if all_of any_of none_of transform reverse unique equal fill for_each " },
-                { "utility", " move forward pair make_pair swap exchange as_const declval in_place " },
-                { "memory", " unique_ptr shared_ptr weak_ptr make_unique make_shared allocator addressof construct_at " },
-                { "string", " string wstring u8string u16string u32string basic_string to_string to_wstring stoi stoul getline " },
-                { "string_view", " string_view wstring_view u8string_view u16string_view u32string_view basic_string_view " },
-                { "type_traits", " enable_if enable_if_t is_same is_same_v remove_cvref_t decay_t underlying_type_t " },
-                { "cstddef", " size_t ptrdiff_t byte nullptr_t max_align_t " },
-                { "iostream", " cin cout cerr clog wcin wcout wcerr wclog " },
-                { "functional", " function bind ref cref invoke less greater hash reference_wrapper " },
-                { "filesystem", " filesystem " }
-            };
-
-            std::string_view names;
-
-            for (const auto& [name, symbols] : SYMBOLS)
-                if (header == name)
-                    names = symbols;
-
-            for (std::size_t i = 2; i < tokens.size(); ++i) {
-                if (tokens[i - 2].text != "std" || tokens[i - 1].text != "::")
-                    continue;
-
-                const auto symbol = tokens[i].text;
-
-                if (symbol == header || names.find(" " + std::string(symbol) + " ") != names.npos)
-                    return true;
-            }
-
-            return false;
         }
 
         fs::path project_root(const fs::path& directory) {
@@ -187,40 +145,10 @@ namespace brazier_lint {
             return 0;
         }
 
-        struct Usage {
-            const std::set<CXFile>& used;
-            std::set<CXFile> providers;
-        };
-
-        void track_provider(CXFile file, CXSourceLocation* stack, unsigned count, CXClientData data) {
-            auto& usage = *static_cast<Usage*>(data);
-
-            if (usage.used.contains(file))
-                for (unsigned i = 0; i + 1 < count; ++i)
-                    usage.providers.insert(file_at(stack[i]));
-        }
-
     }
 
     void IncludeRule::collect(CXCursor node) {
-        if (node.kind == CXCursor_InclusionDirective) {
-            directives_.push_back(node);
-
-            return;
-        }
-
-        const auto target = clang_getCursorReferenced(node);
-
-        if (clang_Cursor_isNull(target))
-            return;
-
-        if (!clang_equalCursors(node, target))
-            used_.insert(file_at(clang_getCursorLocation(target)));
-
-        const auto canonical = clang_getCanonicalCursor(target);
-
-        if (!clang_equalCursors(target, canonical))
-            used_.insert(file_at(clang_getCursorLocation(canonical)));
+        directives_.push_back(node);
     }
 
     void IncludeRule::check(CXTranslationUnit unit, const SourceContext& source, std::span<const Token> tokens, Diagnostics& out, bool valid) const {
@@ -228,11 +156,6 @@ namespace brazier_lint {
         const bool cpp = path.extension() == ".cpp";
 
         const auto root = project_root(path.parent_path());
-        Usage usage{ used_, used_ };
-
-        if (valid && !directives_.empty())
-            clang_getInclusions(unit, track_provider, &usage);
-
         std::vector<CXFile> seen;
         bool own = false;
 
@@ -266,7 +189,7 @@ namespace brazier_lint {
             const auto match = [file](CXFile provider) { return provider && clang_File_isEqual(file, provider); };
 
             if (std::any_of(seen.begin(), seen.end(), match))
-                report("DUPLICATE", "Повторное подключение заголовка.");
+                report("DUPLICATE", "Duplicate include.");
 
             seen.push_back(file);
 
@@ -274,32 +197,27 @@ namespace brazier_lint {
             const bool local = group == Group::Own || group == Group::Internal;
 
             if (marker && marker != (local ? '"' : '<'))
-                report("STYLE", local ? "Используйте двойные кавычки." : "Используйте угловые скобки.");
+                report("STYLE", local ? "Use double quotes." : "Use angle brackets.");
 
             if (group == Group::Own) {
                 own = true;
 
                 if (previous)
-                    report("OWN", "Подключите собственный заголовок первым.");
+                    report("OWN", "Include the matching header first.");
             }
             else if (group < last) {
-                report("ORDER", "Порядок групп: сторонние библиотеки, стандартная библиотека, заголовки проекта.");
+                report("ORDER", "Order includes by group: external, standard, project.");
             }
 
             if (previous && last != group && !separated(source, previous, pos.line))
-                report("GAP", "Разделите группы заголовков пустой строкой.");
+                report("GAP", "Separate include groups with a blank line.");
 
             if (cpp && group == Group::Internal) {
-                report("PROJECT", "В .cpp подключайте только собственный заголовок проекта.");
+                report("PROJECT", "Only include the matching project header in a .cpp file.");
             }
             else if (cpp && !local) {
-                report("EXTRA", "Дополнительное подключение в .cpp.", Severity::Warning);
+                report("EXTRA", "Additional include in a .cpp file.", Severity::Warning);
             }
-
-            const bool referenced = usage.providers.contains(file) || std::any_of(usage.providers.begin(), usage.providers.end(), match);
-
-            if (valid && !referenced && !(group == Group::Standard && standard_use(name, tokens)))
-                report("UNUSED", "Заголовок не используется напрямую.", Severity::Warning);
 
             last = group;
             previous = pos.line;
@@ -311,7 +229,7 @@ namespace brazier_lint {
             if (!directives_.empty())
                 clang_getExpansionLocation(clang_getCursorLocation(directives_.front()), nullptr, &line, nullptr, nullptr);
 
-            out.push_back({ source.path(), line, 1, Severity::Error, "BL-INCLUDE-OWN", "Подключите собственный заголовок первым." });
+            out.push_back({ source.path(), line, 1, Severity::Error, "BL-INCLUDE-OWN", "Include the matching header first." });
         }
     }
 

@@ -17,7 +17,6 @@ namespace brazier_lint {
 
         enum class Style {
             Pascal,
-            Camel,
             Snake,
             Field,
             Upper
@@ -40,8 +39,8 @@ namespace brazier_lint {
             return c >= '0' && c <= '9';
         }
 
-        bool joined_words(std::string_view text, bool pascal) {
-            if (text.empty() || !(pascal ? capital(text.front()) : lower(text.front())))
+        bool pascal_case(std::string_view text) {
+            if (text.empty() || !capital(text.front()))
                 return false;
 
             for (std::size_t i = 1; i < text.size(); ++i) {
@@ -187,7 +186,7 @@ namespace brazier_lint {
             if (access == CX_CXXProtected)
                 return { 7, Style::Snake };
 
-            return { 5, Style::Camel };
+            return { 5, Style::Snake };
         }
 
         Convention field(CX_CXXAccessSpecifier access) {
@@ -288,8 +287,6 @@ namespace brazier_lint {
                 case Style::Pascal:
                     return "PascalCase";
 
-                case Style::Camel:
-                    return "camelCase";
 
                 case Style::Field:
                     return "snake_case_";
@@ -334,8 +331,8 @@ namespace brazier_lint {
         if (!checked_filename_ && ((record(node.kind) && clang_isCursorDefinition(node)) || member)) {
             const auto stem = source_.path().stem().string();
 
-            if (!joined_words(stem, true)) {
-                const auto message = "Имя файла класса «" + stem + "» должно быть в PascalCase.";
+            if (!pascal_case(stem)) {
+                const auto message = "Class file name '" + stem + "' must use PascalCase.";
 
                 findings_.push_back({ source_.path(), 1, 1, Severity::Error, "BL-NAME-19", message });
             }
@@ -353,8 +350,7 @@ namespace brazier_lint {
         if (!number)
             return;
 
-        const bool joined = style == Style::Pascal || style == Style::Camel;
-        const bool valid = joined ? joined_words(name, style == Style::Pascal) : separated_words(name, style);
+        const bool valid = style == Style::Pascal ? pascal_case(name) : separated_words(name, style);
 
         if (valid || !reported_.insert(offset).second)
             return;
@@ -365,7 +361,7 @@ namespace brazier_lint {
         const auto column = 1 + SourceContext::visualWidth(prefix.substr(prefix.rfind('\n') + 1 + bom));
 
         const auto code = std::string(number < 10 ? "BL-NAME-0" : "BL-NAME-") + std::to_string(number);
-        const auto message = "Для «" + name + "» требуется " + expected(style) + ".";
+        const auto message = "'" + name + "' must use " + expected(style) + ".";
 
         findings_.push_back({ source_.path(), line, column, Severity::Error, code, message });
     }

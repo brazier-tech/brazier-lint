@@ -200,7 +200,7 @@ namespace brazier_lint {
 
             void aligned(Index i, Index spaces) {
                 if (leading(i) && indent(i) != spaces)
-                    error(i, "BL-INDENT", "Ожидается отступ в " + std::to_string(spaces) + " колонок.");
+                    error(i, "BL-INDENT", "Expected indentation of " + std::to_string(spaces) + " columns.");
             }
 
             void scope(CXCursor node, Index open) {
@@ -213,10 +213,10 @@ namespace brazier_lint {
                 const auto base = base_[open] == NONE ? indent(open) : base_[open];
 
                 if (open && end_line(open - 1) < line(open) && !ignored_[open - 1] && !one_of(word(open - 1), { "{", ";", "}", ":" }))
-                    error(open, "BL-OPEN-BRACE", "Открывающая скобка должна быть на строке объявления.");
+                    error(open, "BL-OPEN-BRACE", "Put the opening brace on the declaration line.");
 
                 if (open && !one_of(word(open - 1), { "{", ";", "}", ":" }))
-                    spacing(open, true, "BL-BRACE-SPACE", "Перед открывающей скобкой нужен пробел.");
+                    spacing(open, true, "BL-BRACE-SPACE", "Insert a space before the opening brace.");
 
                 if (line(close) != line(open))
                     aligned(close, base);
@@ -227,17 +227,17 @@ namespace brazier_lint {
                     const bool multiline = line(close) > line(open) + 1;
 
                     if (!multiline || !blank(line(open) + 1))
-                        error(open, "BL-NAMESPACE-START", "После открытия namespace нужна пустая строка.");
+                        error(open, "BL-NAMESPACE-START", "Insert a blank line after opening the namespace.");
 
                     if (!multiline || !blank(line(close) - 1))
-                        error(close, "BL-NAMESPACE-END", "Перед закрытием namespace нужна пустая строка.");
+                        error(close, "BL-NAMESPACE-END", "Insert a blank line before closing the namespace.");
                 }
                 else if (record(node.kind) && line(close) > line(open) + 1) {
                     if (blank(line(open) + 1))
-                        error(open, "BL-BLOCK-START", "Уберите пустую строку в начале блока.");
+                        error(open, "BL-BLOCK-START", "Remove the blank line at the start of the block.");
 
                     if (blank(line(close) - 1))
-                        error(close, "BL-BLOCK-END", "Уберите пустую строку в конце блока.");
+                        error(close, "BL-BLOCK-END", "Remove the blank line at the end of the block.");
                 }
 
                 bool in_switch = false;
@@ -268,10 +268,10 @@ namespace brazier_lint {
                         continue;
 
                     pointers_[i - 1] = true;
-                    spacing(i - 1, false, "BL-POINTER", "Символ указателя или ссылки должен примыкать к типу.");
+                    spacing(i - 1, false, "BL-POINTER", "Attach the pointer or reference symbol to the type.");
 
                     if (!one_of(word(i), { "*", "&", "&&", "...", ")", ",", ">" }))
-                        spacing(i, true, "BL-POINTER", "Между типом и именем нужен пробел.");
+                        spacing(i, true, "BL-POINTER", "Insert a space between the type and the name.");
                 }
             }
 
@@ -299,10 +299,10 @@ namespace brazier_lint {
                     return;
 
                 if (line(open) != end_line(open - 1)) {
-                    error(open, "BL-CALL-SPACE", "Не переносите скобку после имени функции.");
+                    error(open, "BL-CALL-SPACE", "Keep the opening parenthesis on the same line as the function name.");
                 }
                 else {
-                    spacing(open, false, "BL-CALL-SPACE", "Уберите пробел перед списком параметров или аргументов.");
+                    spacing(open, false, "BL-CALL-SPACE", "Remove the space before the parameter or argument list.");
                 }
             }
 
@@ -449,17 +449,17 @@ namespace brazier_lint {
                     const auto first = std::min(anchor(i), operands_[i]);
 
                     if (first < i && column(first) != column(i))
-                        error(i, "BL-ALIGN", "Выровняйте оператор по началу выражения, колонка " + std::to_string(column(first)) + ".");
+                        error(i, "BL-ALIGN", "Align the operator with the expression at column " + std::to_string(column(first)) + ".");
                 }
                 else {
-                    spacing(i, true, "BL-OPERATOR", "Перед бинарным оператором нужен пробел.");
+                    spacing(i, true, "BL-OPERATOR", "Insert a space before the binary operator.");
                 }
 
                 if (line(i + 1) != end_line(i)) {
-                    error(i, "BL-OPERATOR-BREAK", "При переносе оператор должен начинать следующую строку.");
+                    error(i, "BL-OPERATOR-BREAK", "Place the operator at the start of the continuation line.");
                 }
                 else {
-                    spacing(i + 1, true, "BL-OPERATOR", "После бинарного оператора нужен пробел.");
+                    spacing(i + 1, true, "BL-OPERATOR", "Insert a space after the binary operator.");
                 }
             }
 
@@ -491,7 +491,7 @@ namespace brazier_lint {
 
                 for (auto i = open + 1; i <= close; ++i) {
                     if (line(i) != end_line(i - 1) && !operators_[i] && !operators_[i - 1]) {
-                        error(i, "BL-ARGUMENTS", "Не разрывайте список параметров или аргументов.");
+                        error(i, "BL-ARGUMENTS", "Keep the parameter or argument list on one line.");
 
                         return;
                     }
@@ -509,13 +509,13 @@ namespace brazier_lint {
 
                 if (close == open + 1) {
                     if (!gap(close).empty())
-                        error(open, "BL-INIT", "Пустая инициализация записывается как {}.");
+                        error(open, "BL-INIT", "Write an empty initializer as {}.");
 
                     return;
                 }
 
-                spacing(open + 1, true, "BL-INIT", "В непустом списке нужен пробел после {.");
-                spacing(close, true, "BL-INIT", "В непустом списке нужен пробел перед }.");
+                spacing(open + 1, true, "BL-INIT", "Insert a space after { in a nonempty initializer.");
+                spacing(close, true, "BL-INIT", "Insert a space before } in a nonempty initializer.");
             }
 
             void keyword_gap(Index next, bool space, Text code, Text message) {
@@ -535,13 +535,13 @@ namespace brazier_lint {
                     const auto text = word(i);
 
                     if (text == ",")
-                        spacing(i + 1, true, "BL-COMMA", "После запятой нужен пробел.");
+                        spacing(i + 1, true, "BL-COMMA", "Insert a space after the comma.");
 
                     if (one_of(text, { "if", "while", "for", "switch", "catch" }) && word(i + 1) == "(")
-                        keyword_gap(i + 1, true, "BL-KEYWORD", "Между ключевым словом и скобкой нужен пробел.");
+                        keyword_gap(i + 1, true, "BL-KEYWORD", "Insert a space between the keyword and the parenthesis.");
 
                     if (text == "template" && word(i + 1) == "<")
-                        keyword_gap(i + 1, false, "BL-TEMPLATE", "Пишите template< без пробела.");
+                        keyword_gap(i + 1, false, "BL-TEMPLATE", "Write template< without a space.");
 
                     if (text == "=" && !one_of(word(i - 1), { "operator", "[" }) && !one_of(word(i + 1), { "]", "," }))
                         operators_[i] = true;
@@ -550,7 +550,7 @@ namespace brazier_lint {
                     const bool qualifier = one_of(word(i - 1), { ")", "...", "operator", "const", "volatile", "noexcept" });
 
                     if (type_end && !qualifier && !operators_[i] && one_of(text, { "*", "&", "&&" }))
-                        spacing(i, false, "BL-POINTER", "Символ указателя или ссылки должен примыкать к типу.");
+                        spacing(i, false, "BL-POINTER", "Attach the pointer or reference symbol to the type.");
 
                     if (one_of(text, { "else", "catch" }) && word(i - 1) == "}" && mate_[i - 1] != NONE)
                         aligned(i, indent(mate_[i - 1]));
@@ -617,7 +617,7 @@ namespace brazier_lint {
 
                 if (open + 1 == close) {
                     if (!gap(close).empty() && gap(close).find_first_not_of(" \t\r\n") == Text::npos)
-                        error(open, "BL-EMPTY-BODY", "Пустое тело записывается как {}.");
+                        error(open, "BL-EMPTY-BODY", "Write an empty body as {}.");
 
                     return;
                 }
@@ -626,11 +626,11 @@ namespace brazier_lint {
                 const auto nodes = children(compound);
 
                 if (multiline && (!leading(close) || line(open + 1) == line(open)))
-                    error(open, "BL-BODY-LAYOUT", "Начните тело с новой строки и выровняйте закрывающую скобку.");
+                    error(open, "BL-BODY-LAYOUT", "Start the body on a new line and align the closing brace.");
 
                 if (!multiline) {
-                    spacing(open + 1, true, "BL-BODY-SPACE", "Добавьте пробел после {.");
-                    spacing(close, true, "BL-BODY-SPACE", "Добавьте пробел перед }.");
+                    spacing(open + 1, true, "BL-BODY-SPACE", "Insert a space after {.");
+                    spacing(close, true, "BL-BODY-SPACE", "Insert a space before }.");
                 }
 
                 if (!is_lambda && source_.path().extension() != ".hpp")
@@ -645,10 +645,10 @@ namespace brazier_lint {
                 const bool structured = one_of(first, { "if", "for", "while", "switch", "do", "try", "{" });
 
                 if (nodes.size() == 1 && width <= 150 && multiline && !structured)
-                    error(open, code, "Одна инструкция помещается в одну строку (" + std::to_string(width) + " из 150).");
+                    error(open, code, "This statement fits on one line (" + std::to_string(width) + " of 150 columns).");
 
                 if (!multiline && (nodes.size() > 1 || (width != NONE && width > 150)))
-                    error(open, code, "Используйте многострочное тело.");
+                    error(open, code, "Use a multiline body.");
             }
 
         public:

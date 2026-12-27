@@ -1,5 +1,16 @@
 # SPDX-License-Identifier: LGPL-3.0-or-later
 cmake_minimum_required(VERSION 3.21)
+
+if(CMAKE_HOST_WIN32 AND DEFINED ENV{TEMP})
+    string(SHA256 build_id "${CMAKE_BINARY_DIR}")
+    string(SUBSTRING "${build_id}" 0 12 build_id)
+    file(TO_CMAKE_PATH "$ENV{TEMP}" temp_dir)
+    list(FILTER VCPKG_INSTALL_OPTIONS EXCLUDE REGEX "^--x-(buildtrees|packages)-root=")
+    list(APPEND VCPKG_INSTALL_OPTIONS
+        "--x-buildtrees-root=${temp_dir}/bl-${build_id}/b"
+        "--x-packages-root=${temp_dir}/bl-${build_id}/p")
+endif()
+
 project(brazier-lint VERSION 0.1.0 LANGUAGES CXX)
 
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
@@ -35,6 +46,9 @@ else()
         find_file(CLANG_DLL libclang.dll HINTS ${CMAKE_PREFIX_PATH} PATH_SUFFIXES bin REQUIRED)
     endif()
 endif()
+
+include(cmake/CheckClang.cmake)
+check_clang_runtime()
 
 add_library(Clang::C UNKNOWN IMPORTED)
 set_target_properties(Clang::C PROPERTIES

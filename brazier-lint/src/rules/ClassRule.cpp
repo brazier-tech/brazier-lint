@@ -84,26 +84,26 @@ namespace brazier_lint {
 
             void finish() const {
                 if (label.line && !populated)
-                    report(label, "EMPTY", "Пустая секция доступа.");
+                    report(label, "EMPTY", "Empty access section.");
             }
 
             void section(CXCursor node, Location start, unsigned end) {
                 finish();
 
                 if ((label.line || populated) && !blank(source, start.line - 1))
-                    report(start, "GAP", "Перед следующей секцией доступа нужна пустая строка.");
+                    report(start, "GAP", "Insert a blank line before the next access section.");
 
                 if (blank(source, end + 1))
-                    report(start, "START", "Уберите пустую строку после модификатора доступа.");
+                    report(start, "START", "Remove the blank line after the access label.");
 
                 const auto access = clang_getCXXAccessSpecifier(node);
                 const auto rank = priority(access);
 
                 if (!seen.insert(access).second)
-                    report(start, "REPEAT", "Повторная секция доступа.", Severity::Warning);
+                    report(start, "REPEAT", "Repeated access label.", Severity::Warning);
 
                 if (rank < highest)
-                    report(start, "ORDER", "Рекомендуемый порядок секций: private, protected, public.", Severity::Warning);
+                    report(start, "ORDER", "Order access sections as private, protected, public.", Severity::Warning);
 
                 highest = std::max(highest, rank);
                 label = start;
@@ -116,13 +116,13 @@ namespace brazier_lint {
 
             void declaration(CXCursor node, Location start, unsigned end, bool explicit_access) {
                 if (explicit_access && !label.line && !populated)
-                    report(start, "ACCESS", "Перед первым членом class явно укажите модификатор доступа.");
+                    report(start, "ACCESS", "Specify access explicitly before the first class member.");
 
                 const bool field = node.kind == CXCursor_FieldDecl || node.kind == CXCursor_VarDecl;
                 const bool callable = method(node.kind);
 
                 if (field && has_method)
-                    report(start, "FIELD", "Рекомендуется объявлять поля перед методами внутри секции.", Severity::Warning);
+                    report(start, "FIELD", "Declare fields before methods in this access section.", Severity::Warning);
 
                 const auto range = clang_Cursor_getCommentRange(node);
                 const auto comment = locate(clang_getRangeStart(range));
@@ -130,7 +130,7 @@ namespace brazier_lint {
                 const bool block = (field || callable) && comment.line > previous_end && comment.line <= start.line;
 
                 if (documented && block && !blank(source, comment.line - 1))
-                    report(comment, "MEMBER-GAP", "Разделите документированные члены пустой строкой.");
+                    report(comment, "MEMBER-GAP", "Separate documented members with a blank line.");
 
                 documented = block;
                 previous_end = end;

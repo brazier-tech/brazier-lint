@@ -111,10 +111,10 @@ namespace brazier_lint {
         const auto bom = pos.line == 1 && source.bytes().starts_with("\xEF\xBB\xBF") ? 3u : 0u;
 
         const auto column = 1 + SourceContext::visualWidth(line.substr(0, pos.column > bom ? pos.column - bom - 1 : 0));
-        std::string message = "Рассмотрите перенос реализации из .hpp в .cpp.";
+        std::string message = "Consider moving the definition from .hpp to .cpp.";
 
         if (explicit_inline)
-            message += " При переносе пересмотрите спецификатор inline.";
+            message += " Reconsider the inline specifier when moving it.";
 
         findings.push_back({ source.path(), pos.line, column, Severity::Warning, "BL-HEADER", std::move(message) });
     }

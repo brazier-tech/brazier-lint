@@ -1,0 +1,8 @@
+set(VCPKG_TARGET_ARCHITECTURE x86)
+set(VCPKG_CRT_LINKAGE dynamic)
+set(VCPKG_LIBRARY_LINKAGE dynamic)
+set(VCPKG_PROVIDED_FORTRAN ON)
+
+if(PORT STREQUAL "llvm")
+    set(VCPKG_BUILD_TYPE release)
+endif()

@@ -2,16 +2,40 @@
     "version": 3,
     "configurePresets": [
         {
-            "name": "windows-base",
+            "name": "vcpkg-base",
             "hidden": true,
             "generator": "Ninja",
             "binaryDir": "${sourceDir}/out/build/${presetName}",
             "installDir": "${sourceDir}/out/install/${presetName}",
             "cacheVariables": {
-              "CMAKE_TOOLCHAIN_FILE": "$env{VCPKG_ROOT}/scripts/buildsystems/vcpkg.cmake",
-              "VCPKG_TARGET_TRIPLET": "x64-windows",
-              "BUILD_TESTS": "ON",
-              "CMAKE_CXX_COMPILER": "cl.exe"
+                "CMAKE_TOOLCHAIN_FILE": "$env{VCPKG_ROOT}/scripts/buildsystems/vcpkg.cmake",
+                "VCPKG_OVERLAY_TRIPLETS": "${sourceDir}/cmake/triplets",
+                "VCPKG_INSTALL_OPTIONS": "--binarysource=default,readwrite",
+                "BUILD_TESTS": "ON"
+            }
+        },
+        {
+            "name": "unix-debug",
+            "inherits": "vcpkg-base",
+            "condition": {
+                "type": "inList",
+                "string": "${hostSystemName}",
+                "list": ["Linux", "Darwin"]
+            },
+            "cacheVariables": { "CMAKE_BUILD_TYPE": "Debug" }
+        },
+        {
+            "name": "unix-release",
+            "inherits": "unix-debug",
+            "cacheVariables": { "CMAKE_BUILD_TYPE": "Release" }
+        },
+        {
+            "name": "windows-base",
+            "hidden": true,
+            "inherits": "vcpkg-base",
+            "cacheVariables": {
+                "VCPKG_TARGET_TRIPLET": "x64-windows-brazier",
+                "CMAKE_CXX_COMPILER": "cl.exe"
             },
             "condition": {
                 "type": "equals",
@@ -50,7 +74,7 @@
                 "strategy": "external"
             },
             "cacheVariables": {
-                "VCPKG_TARGET_TRIPLET": "x86-windows",
+                "VCPKG_TARGET_TRIPLET": "x86-windows-brazier",
                 "CMAKE_BUILD_TYPE": "Debug",
                 "CMAKE_PROJECT_TOP_LEVEL_INCLUDES": "$env{VSINSTALLDIR}Common7/IDE/CommonExtensions/Microsoft/CMake/cmake/Microsoft/SegmentHeap.cmake"
             }

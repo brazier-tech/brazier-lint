@@ -37,7 +37,7 @@ namespace brazier_lint {
             if (i < source.lineCount() && source.line(i + 1) == LICENSE[i])
                 continue;
 
-            const auto message = "Лицензионный блок не совпадает с образцом. Ожидается: " + std::string(LICENSE[i]);
+            const auto message = "License mismatch. Expected: " + std::string(LICENSE[i]);
 
             findings.push_back({ source.path(), i + 1, 1, Severity::Error, "BL-LICENSE", message });
 
@@ -51,7 +51,7 @@ namespace brazier_lint {
         const auto extension = source.path().extension();
 
         if (extension != ".cpp" && extension != ".hpp") {
-            findings.push_back({ source.path(), 1, 1, Severity::Error, "BL-EXT", "Ожидается расширение .cpp или .hpp." });
+            findings.push_back({ source.path(), 1, 1, Severity::Error, "BL-EXT", "Expected a .cpp or .hpp file." });
 
             return;
         }
@@ -61,7 +61,7 @@ namespace brazier_lint {
         const auto blank_after = [&](std::size_t number) { return number < source.lineCount() && trim(source.line(number + 1)).empty(); };
 
         if (end && end < source.lineCount() && !blank_after(end))
-            findings.push_back({ source.path(), end + 1, 1, Severity::Error, "BL-LICENSE-GAP", "После лицензии нужна пустая строка." });
+            findings.push_back({ source.path(), end + 1, 1, Severity::Error, "BL-LICENSE-GAP", "Insert a blank line after the license." });
 
         if (extension != ".hpp")
             return;
@@ -84,7 +84,7 @@ namespace brazier_lint {
 
             if (std::regex_match(text.begin(), text.end(), pragma)) {
                 if (number < source.lineCount() && !blank_after(number))
-                    findings.push_back({ source.path(), number + 1, 1, Severity::Error, "BL-PRAGMA-GAP", "После #pragma once нужна пустая строка." });
+                    findings.push_back({ source.path(), number + 1, 1, Severity::Error, "BL-PRAGMA-GAP", "Insert a blank line after #pragma once." });
 
                 return;
             }
@@ -92,7 +92,7 @@ namespace brazier_lint {
             break;
         }
 
-        findings.push_back({ source.path(), 1, 1, Severity::Error, "BL-PRAGMA", "В начале заголовочного файла нужен #pragma once." });
+        findings.push_back({ source.path(), 1, 1, Severity::Error, "BL-PRAGMA", "Start the header with #pragma once." });
     }
 
 }

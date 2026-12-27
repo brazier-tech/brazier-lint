@@ -89,15 +89,15 @@ namespace brazier_lint {
             }
 
             if (std::regex_search(text, cyrillic))
-                report("LANGUAGE", "Документация должна быть на английском языке.");
+                report("LANGUAGE", "Write documentation in English.");
 
             if (!tags.contains("brief") || tags.at("brief").front().empty())
-                report("BRIEF", "Добавьте @brief с описанием.");
+                report("BRIEF", "Add a nonempty @brief.");
 
             const bool brief_only = tags.size() == 1 && tags.contains("brief") && paragraphs.find("\n\n") == paragraphs.npos;
 
             if (brief_only && (!token.text.starts_with("/**") || token.text.find('\n') != token.text.npos))
-                report("LAYOUT", "Оформите одиночный @brief одной строкой /** @brief ... */.");
+                report("LAYOUT", "Put a standalone brief on one line as /** @brief ... */.");
 
             return tags;
         }
@@ -164,19 +164,19 @@ namespace brazier_lint {
                     const auto name = entry.substr(0, split);
 
                     if (name.empty() || std::find(names.begin(), names.end(), name) == names.end()) {
-                        report(code, "Неизвестный параметр @" + tag + " " + name + ".");
+                        report(code, "Unknown parameter @" + tag + " " + name + ".");
                     }
                     else if (!seen.insert(name).second) {
-                        report(code, "Повторный @" + tag + " " + name + ".");
+                        report(code, "Duplicate @" + tag + " " + name + ".");
                     }
                     else if (split == entry.npos) {
-                        report(code, "Добавьте описание @" + tag + " " + name + ".");
+                        report(code, "Add a description for @" + tag + " " + name + ".");
                     }
                 }
 
             for (const auto& name : names)
                 if (!seen.contains(name))
-                    report(code, "Добавьте @" + tag + " " + name + " с описанием.");
+                    report(code, "Add @" + tag + " " + name + " with a description.");
         }
 
     }
@@ -232,7 +232,7 @@ namespace brazier_lint {
         const Report report{ source, findings, pos };
 
         if (it == comments_.end()) {
-            report("MISSING", "Отсутствует документация Doxygen для " + spelling(node) + ".");
+            report("MISSING", "Missing Doxygen documentation for " + spelling(node) + ".");
 
             return;
         }
@@ -248,7 +248,7 @@ namespace brazier_lint {
             static const std::regex blank(R"(\n[ \t\r]*\n)");
 
             if (std::regex_search(gap.begin(), gap.end(), blank))
-                report("GAP", "Уберите пустую строку между документацией и объявлением.");
+                report("GAP", "Remove the blank line between the documentation and declaration.");
         }
 
         const auto tags = parse(token, { source, findings, token.pos });
@@ -275,7 +275,7 @@ namespace brazier_lint {
                              && node.kind != CXCursor_Constructor && node.kind != CXCursor_Destructor;
 
         if (returns && (!tags.contains("return") || tags.at("return").front().empty()))
-            report("RETURN", "Добавьте @return с описанием результата.");
+            report("RETURN", "Describe the result with @return.");
 
         const auto spec = clang_getCursorExceptionSpecificationType(node);
 
@@ -285,7 +285,7 @@ namespace brazier_lint {
         const bool explicit_throw = computed && std::regex_search(text.begin(), text.end(), may_throw);
 
         if ((signature.throws || explicit_throw) && spec != CXCursor_ExceptionSpecificationKind_BasicNoexcept && !tags.contains("throws"))
-            report("THROWS", "Опишите возможные исключения через @throws.", Severity::Warning);
+            report("THROWS", "Document possible exceptions with @throws.", Severity::Warning);
     }
 
     void DocumentationRule::finish(const SourceContext& source, Diagnostics& findings) const {

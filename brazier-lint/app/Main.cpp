@@ -11,5 +11,7 @@
 #include <iostream>
 
 int main(int argc, char* argv[]) {
+    setlocale(LC_ALL, ".ACP");
+
     return brazier_lint::run_cli({ argv + 1, argv + argc }, std::cout, std::cerr);
 }

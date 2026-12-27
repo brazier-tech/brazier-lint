@@ -12,28 +12,16 @@
 
 namespace brazier_lint {
 
-    ConsoleReporter::ConsoleReporter(std::ostream& output) : output_(output) {}
+    void ConsoleReporter::write(const Report& report, std::ostream& output) const {
+        for (const auto& file : report.files)
+            for (const auto& issue : file.findings) {
+                const auto level = issue.severity == Severity::Error ? "error" : "warning";
 
-    void ConsoleReporter::report(const Diagnostics& findings) {
-        for (const auto& finding : findings) {
-            const bool error = finding.severity == Severity::Error;
-
-            if (error) {
-                ++errors_;
-            }
-            else {
-                ++warnings_;
+                output << report_path(file.path) << ':' << issue.line << ':' << issue.column << ": "
+                       << level << " [" << issue.code << "] " << issue.message << '\n';
             }
 
-            output_ << finding.file.string() << ':' << finding.line << ':' << finding.column
-            << (error ? ": error [" : ": warning [") << finding.code << "] " << finding.message << '\n';
-        }
-    }
-
-    int ConsoleReporter::finish(std::size_t checked) const {
-        output_ << "Files checked: " << checked << ", errors: " << errors_ << ", warnings: " << warnings_ << '\n';
-
-        return errors_ ? 1 : 0;
+        output << "Files checked: " << report.files.size() << ", errors: " << report.errors << ", warnings: " << report.warnings << '\n';
     }
 
 }

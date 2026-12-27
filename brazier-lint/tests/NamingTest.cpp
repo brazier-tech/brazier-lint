@@ -63,9 +63,11 @@ namespace {
     }
 
     TEST(NamingTest, PublicMethod) {
-        EXPECT_TRUE(names("struct Server { static int getPort(); };").empty());
+        EXPECT_TRUE(names("struct Server { static int get_port(); };").empty());
 
-        expect_one(names("struct Server { static int get_port(); };"), "BL-NAME-05");
+        EXPECT_TRUE(names("class Server { public: template<class T> void run_task(T); int get_port(); }; int Server::get_port() { return 1; }").empty());
+        expect_one(names("class Server { public: template<class T> void runTask(T); };"), "BL-NAME-05");
+        expect_one(names("struct Server { static int getPort(); };"), "BL-NAME-05");
     }
 
     TEST(NamingTest, PrivateMethod) {
@@ -159,7 +161,7 @@ namespace {
     }
 
     TEST(NamingTest, HandlesAcronymsDigitsAndSingleLetters) {
-        EXPECT_TRUE(names("struct HttpServer { int getHttpVersion(); int getX(); };").empty());
+        EXPECT_TRUE(names("struct HttpServer { int get_http_version(); int get_x(); };").empty());
         EXPECT_TRUE(names("template<class T> struct JsonParser2 {};").empty());
 
         expect_one(names("struct Server { int getHTTPVersion(); };"), "BL-NAME-05");

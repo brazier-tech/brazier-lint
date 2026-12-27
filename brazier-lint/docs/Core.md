@@ -5,6 +5,19 @@ This build combines file checks with libclang token and AST analysis. A successf
 
 ## Usage
 
+BrazierLint requires libclang 22.0.0 or newer. CMake builds and runs a small probe
+using the selected library before configuring the linter. The version of clang.exe
+on PATH does not determine compatibility. Reconfigure with a fresh cache when
+switching SDKs. Cross-compilation requires a working target emulator for the probe.
+
+Use unix-debug or unix-release on Linux and macOS with Ninja and VCPKG_ROOT set.
+The manifest selects the native LLVM backend via default-targets. All presets enable
+the local vcpkg binary cache. The first successful build populates the cache for
+subsequent installs with a matching package ABI. On Windows only LLVM is built
+release-only for both application configurations. GoogleTest keeps both variants.
+Windows uses short temporary build paths isolated by CMake build directory.
+Configure one preset at a time until the LLVM binary cache is populated.
+
 The Windows Ninja presets use the vcpkg manifest for GoogleTest and LLVM with Clang.
 Use an x64 Visual Studio developer shell with VCPKG_ROOT set. The first configure may build
 LLVM from source. Use a fresh CMake cache when migrating from an external SDK.
@@ -55,7 +68,7 @@ spelled identifiers in the main file. The two-digit suffix matches section 14 of
 | IDs | Convention |
 | --- | --- |
 | 01–04 | Classes, structs, enums and enumerators use PascalCase. |
-| 05–07 | Public methods use camelCase. Private and protected methods use snake_case, including static methods. |
+| 05–07 | All methods use snake_case, including public, protected, private and static methods. |
 | 08 | Free functions use snake_case. |
 | 09–11 | Private and protected fields require snake_case_ with one suffix. Public fields use snake_case. |
 | 12–13 | Locals, including local const variables, and parameters use snake_case. |
@@ -195,21 +208,17 @@ file identities, so different spellings of the same file count as duplicates.
 | BL-INCLUDE-GAP | Error | Adjacent nonempty groups need a blank line. |
 | BL-INCLUDE-PROJECT | Error | A .cpp includes another project header. |
 | BL-INCLUDE-EXTRA | Warning | A .cpp includes a standard or external header. |
-| BL-INCLUDE-UNUSED | Warning | No use of the header was detected in this file. |
 
-There is no alphabetical sorting requirement. Category, layout, duplication and usage
+There is no alphabetical sorting requirement. Category, layout and duplication
 are independent. A .cpp can include its own header without a category diagnostic.
 A header with the same stem inside the project is treated as its own. Missing-header
 discovery checks siblings, include/ and mirrored src/ paths with an optional prefix
 inside include/. CMake and Git markers identify project roots. System paths and
 vendor, external, third_party, vcpkg_installed and _deps are dependencies.
 
-Usage is approximate. Clang references, canonical declarations, macro expansions,
-transitive include stacks and common standard-library names provide evidence of use.
-A header used solely for side effects, re-export or by a separate implementation may
-still receive a warning. Macro includes have no literal delimiters to check. On a
+Macro includes have no literal delimiters to check. On a
 compiler error, resolved includes still receive layout, category and duplicate checks,
-but unused and missing-header diagnostics are suppressed.
+but missing-header diagnostics are suppressed.
 
 ## Class and struct layout
 

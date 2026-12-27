@@ -34,7 +34,7 @@ namespace brazier_lint {
         /** @brief Placement of definitions in headers. */
         HeaderRule header;
 
-        /** @brief Includes and their providers. */
+        /** @brief Direct inclusion directives. */
         IncludeRule includes;
 
         /** @brief Naming conventions for declarations. */

@@ -154,26 +154,21 @@ Logger l;)cpp");
 
 #include "Unused.hpp")cpp");
 
-        EXPECT_EQ(hits(issues, "BL-INCLUDE-UNUSED"), 2);
-        EXPECT_EQ(issues.size(), 2u);
+        EXPECT_TRUE(issues.empty());
     }
 
     TEST(IncludeTest, UnusedProjectHeaderInSource) {
         const auto issues = includes(R"cpp(#include "Unused.hpp")cpp", "Other.cpp");
 
         EXPECT_EQ(hits(issues, "BL-INCLUDE-PROJECT"), 1);
-        EXPECT_EQ(hits(issues, "BL-INCLUDE-UNUSED"), 1);
-
-        EXPECT_EQ(issues.size(), 2u);
+        EXPECT_EQ(issues.size(), 1u);
     }
 
     TEST(IncludeTest, UnusedExternalHeaderInSource) {
         const auto issues = includes(R"cpp(#include <vector>)cpp", "Other.cpp");
 
         EXPECT_EQ(hits(issues, "BL-INCLUDE-EXTRA"), 1);
-        EXPECT_EQ(hits(issues, "BL-INCLUDE-UNUSED"), 1);
-
-        EXPECT_EQ(issues.size(), 2u);
+        EXPECT_EQ(issues.size(), 1u);
     }
 
     TEST(IncludeTest, MacroUse) {
@@ -215,17 +210,15 @@ void HttpServer::run() {})cpp", "HttpServer.cpp");
 
         EXPECT_EQ(hits(issues, "BL-CLANG"), 1);
         EXPECT_EQ(hits(issues, "BL-INCLUDE-DUPLICATE"), 1);
-
-        EXPECT_EQ(hits(issues, "BL-INCLUDE-UNUSED"), 0);
     }
 
-    TEST(IncludeTest, CategoryAndUsageSeveritiesAreIndependent) {
-        const auto issues = includes("#include \"Unused.hpp\"\n", "Other.cpp");
+    TEST(IncludeTest, CategorySeveritiesAreIndependent) {
+        const auto issues = includes("#include <vector>\n\n#include \"Unused.hpp\"\n", "Other.cpp");
 
         ASSERT_EQ(issues.size(), 2u);
 
-        EXPECT_EQ(issues.front().severity, Severity::Error);
-        EXPECT_EQ(issues.back().severity, Severity::Warning);
+        EXPECT_EQ(issues.front().severity, Severity::Warning);
+        EXPECT_EQ(issues.back().severity, Severity::Error);
     }
 
     TEST(IncludeTest, MacroAndCommentAroundDirective) {

@@ -254,10 +254,10 @@ namespace brazier_lint {
                 const auto size = end - begin;
 
                 if (size >= 2 && items[begin].log) {
-                    emit(items[begin].first, "BL-LOG-GROUP", "Разделите вызовы Logger::log пустыми строками.", Severity::Warning);
+                    emit(items[begin].first, "BL-LOG-GROUP", "Separate Logger::log calls with blank lines.", Severity::Warning);
                 }
                 else if (size >= 3) {
-                    emit(items[begin].first, "BL-GROUP", "Инструкций подряд: " + std::to_string(size) + ". Разделите по смыслу.", Severity::Warning);
+                    emit(items[begin].first, "BL-GROUP", "Consecutive statements: " + std::to_string(size) + ". Consider separating logical groups.", Severity::Warning);
                 }
             }
 
@@ -285,26 +285,26 @@ namespace brazier_lint {
                     const auto report = [&](const char* code, const char* text) { emit(b.first, code, text); };
 
                     if (a.last == b.first.line)
-                        report("BL-SAME-LINE", "Разместите инструкции на отдельных строках.");
+                        report("BL-SAME-LINE", "Put each statement on its own line.");
 
                     if (!gap)
                         if (a.flow || b.flow) {
-                            report("BL-CONTROL-GAP", "Отделите управляющую конструкцию пустой строкой.");
+                            report("BL-CONTROL-GAP", "Separate the control statement with a blank line.");
                         }
                         else if (a.log != b.log) {
-                            report("BL-LOG-GAP", "Отделите Logger::log от остального кода пустой строкой.");
+                            report("BL-LOG-GAP", "Separate Logger::log from surrounding code with a blank line.");
                         }
                         else if (a.assertion != b.assertion) {
-                            report("BL-TEST-GAP", "Отделите блок проверок Google Test пустой строкой.");
+                            report("BL-TEST-GAP", "Separate Google Test assertions from surrounding code with a blank line.");
                         }
                         else if (b.exit) {
-                            report("BL-EXIT-GAP", "Перед выходом из блока нужна пустая строка.");
+                            report("BL-EXIT-GAP", "Insert a blank line before leaving the block.");
                         }
                         else if ((a.pair || b.pair) && !inside_pair) {
-                            report("BL-OUTPUT-GAP", "Отделите объявление с выходным параметром от соседнего кода.");
+                            report("BL-OUTPUT-GAP", "Separate the output parameter declaration and call from surrounding code.");
                         }
                         else if (a.node.kind == CXCursor_DeclStmt && b.call && !inside_pair) {
-                            report("BL-CALL-GAP", "После объявлений перед вызовом нужна пустая строка.");
+                            report("BL-CALL-GAP", "Insert a blank line between declarations and a standalone call.");
                         }
                         else {
                             continue;
@@ -334,13 +334,13 @@ namespace brazier_lint {
                         const auto nested = children(part);
 
                         if (column(label) != label_column)
-                            emit(label, "BL-CASE-INDENT", "Сместите метку на один уровень относительно switch.");
+                            emit(label, "BL-CASE-INDENT", "Indent the label one level inside switch.");
 
                         if (seen) {
                             const bool gap = separated(previous, label.line);
 
                             if (gap == items.empty())
-                                emit(label, "BL-CASE-GAP", gap ? "Соседние пустые метки пишутся подряд." : "Разделите ветки пустой строкой.");
+                                emit(label, "BL-CASE-GAP", gap ? "Keep consecutive empty case labels together." : "Separate switch arms with a blank line.");
                         }
 
                         sequence(std::move(items));
@@ -363,7 +363,7 @@ namespace brazier_lint {
                     const auto item = describe(part);
 
                     if (item.first.line && column(item.first) != label_column + 4 && part.kind != CXCursor_CompoundStmt)
-                        emit(item.first, "BL-CASE-BODY", "Сместите инструкцию на один уровень относительно метки.");
+                        emit(item.first, "BL-CASE-BODY", "Indent the statement one level below the label.");
 
                     items.push_back(item);
                     previous = item.last;
@@ -372,7 +372,7 @@ namespace brazier_lint {
                 sequence(std::move(items));
 
                 if (!has_default)
-                    emit(start(node), "BL-DEFAULT", "В switch отсутствует default.", Severity::Warning);
+                    emit(start(node), "BL-DEFAULT", "This switch has no default case.", Severity::Warning);
             }
 
             void check_body(Cursor body, bool braces, Position owner, unsigned header_end, bool loop) {
@@ -380,31 +380,31 @@ namespace brazier_lint {
                 const auto is_block = body.kind == CXCursor_CompoundStmt;
 
                 if (braces && !is_block)
-                    emit(first, "BL-BRACES", "Для этой ветки нужны фигурные скобки.");
+                    emit(first, "BL-BRACES", "Enclose this branch in braces.");
 
                 if (is_block) {
                     const auto nodes = children(body);
 
                     if (!braces && nodes.size() == 1)
-                        emit(first, "BL-BRACES", "Одиночную инструкцию оформите без фигурных скобок.");
+                        emit(first, "BL-BRACES", "Remove braces around a single statement.");
 
                     if (loop && nodes.empty() && finish(body).offset != first.offset + 2)
-                        emit(first, "BL-EMPTY-LOOP", "Запишите пустое тело цикла как {}.");
+                        emit(first, "BL-EMPTY-LOOP", "Write an empty loop body as {}.");
 
                     if (loop && !nodes.empty() && start(nodes.front()).line == first.line)
-                        emit(first, "BL-BODY-LINE", "Начните тело цикла с новой строки.");
+                        emit(first, "BL-BODY-LINE", "Start the loop body on a new line.");
 
                     return;
                 }
 
                 if (loop && body.kind == CXCursor_NullStmt) {
-                    emit(first, "BL-EMPTY-LOOP", "Используйте {} вместо пустой инструкции.");
+                    emit(first, "BL-EMPTY-LOOP", "Use {} instead of an empty statement.");
 
                     return;
                 }
 
                 if (!braces && (first.line != header_end + 1 || column(first) != column(owner) + 4))
-                    emit(first, "BL-BODY-LINE", "Одиночное тело должно быть на следующей строке с отступом 4.");
+                    emit(first, "BL-BODY-LINE", "Put the single statement on the next line, indented by four columns.");
             }
 
             void linked(Cursor previous, std::size_t next) {
@@ -414,10 +414,10 @@ namespace brazier_lint {
                 const auto keyword = tokens_[next].pos;
 
                 if (separated(finish(previous).line, keyword.line))
-                    emit(keyword, "BL-LINK-GAP", "Уберите пустую строку между связанными частями конструкции.");
+                    emit(keyword, "BL-LINK-GAP", "Remove the blank line between related branches.");
 
                 if (word(next) != "while" && finish(previous).line == keyword.line)
-                    emit(keyword, "BL-LINK-LINE", "Перенесите else или catch на новую строку.");
+                    emit(keyword, "BL-LINK-LINE", "Start else or catch on a new line.");
             }
 
             void condition(Cursor node, bool in_chain = false) {
@@ -464,7 +464,7 @@ namespace brazier_lint {
                 const auto header_end = tokens_[close].pos.line;
 
                 if (first.line != header_end && (is_if || node.kind == CXCursor_WhileStmt))
-                    emit(first, "BL-CONDITION", is_if ? "Вынесите условие в const bool." : "Сохраните пересчёт условия цикла.", Severity::Warning);
+                    emit(first, "BL-CONDITION", is_if ? "Extract the condition into a const bool." : "Keep the loop condition on one line and reevaluate it each iteration.", Severity::Warning);
 
                 auto first_body = std::find_if(nodes.begin(), nodes.end(), [&](Cursor child) {
                     return start(child).offset > tokens_[close].pos.offset;
@@ -504,10 +504,10 @@ namespace brazier_lint {
                     return;
 
                 if (first.line + 1 < last.line && blank(first.line + 1))
-                    emit(first, "BL-BLOCK-START", "Удалите пустую строку в начале блока.");
+                    emit(first, "BL-BLOCK-START", "Remove the blank line at the start of the block.");
 
                 if (first.line + 1 < last.line && blank(last.line - 1) && index(last.offset) > 0)
-                    emit(tokens_[index(last.offset) - 1].pos, "BL-BLOCK-END", "Удалите пустую строку перед закрывающей скобкой.");
+                    emit(tokens_[index(last.offset) - 1].pos, "BL-BLOCK-END", "Remove the blank line before the closing brace.");
 
                 if (switches_.contains(first.offset))
                     return;
@@ -559,7 +559,7 @@ namespace brazier_lint {
                 main_file_ = file;
 
                 if (!file) {
-                    emit({ 1, 1, 0 }, "BL-CLANG", "Clang не открыл основной файл.");
+                    emit({ 1, 1, 0 }, "BL-CLANG", "Clang could not open the main file.");
 
                     return;
                 }
@@ -596,10 +596,10 @@ namespace brazier_lint {
                             checks_.documentation.collect({ pos, spelling }, source_);
 
                         if (!license && !doc)
-                            emit(pos, "BL-COMMENT", "Проверьте необходимость комментария.", Severity::Warning);
+                            emit(pos, "BL-COMMENT", "Check whether this comment is necessary.", Severity::Warning);
 
                         if (!license && doc && source_.path().extension() == ".cpp")
-                            emit(pos, "BL-DOC-CPP", "Перенесите документацию Doxygen в .hpp.");
+                            emit(pos, "BL-DOC-CPP", "Move Doxygen documentation to the .hpp file.");
 
                         for (auto line = pos.line; line <= end.line; ++line)
                             comment_lines_.insert(line);
@@ -623,7 +623,7 @@ namespace brazier_lint {
                     const auto option = value(clang_getDiagnosticOption(diagnostic, nullptr));
 
                     if (option == "-Wimplicit-fallthrough" && clang_Location_isFromMainFile(where))
-                        emit(position(where), "BL-FALLTHROUGH", "Явно укажите [[fallthrough]]; или завершите ветку.");
+                        emit(position(where), "BL-FALLTHROUGH", "Add [[fallthrough]]; or end this switch arm.");
 
                     if (clang_getDiagnosticSeverity(diagnostic) >= CXDiagnostic_Error) {
                         const auto pos = clang_Location_isFromMainFile(where) ? position(where) : Position{ 1, 1, 0 };
@@ -669,7 +669,9 @@ namespace brazier_lint {
                     auto& pass = *static_cast<Flow*>(data);
 
                     ClassRule::check(node, pass.source_, pass.results_);
-                    pass.checks_.includes.collect(node);
+
+                    if (node.kind == CXCursor_InclusionDirective)
+                        pass.checks_.includes.collect(node);
 
                     pass.checks_.formatting.collect(node);
                     pass.checks_.naming.check(node);
@@ -719,7 +721,7 @@ namespace brazier_lint {
         std::unique_ptr<CXTranslationUnitImpl, decltype(&clang_disposeTranslationUnit)> unit(parsed, clang_disposeTranslationUnit);
 
         if (!unit) {
-            findings.push_back({ source.path(), 1, 1, Severity::Error, "BL-CLANG", "Не удалось создать единицу трансляции Clang." });
+            findings.push_back({ source.path(), 1, 1, Severity::Error, "BL-CLANG", "Clang could not create the translation unit." });
 
             return;
         }

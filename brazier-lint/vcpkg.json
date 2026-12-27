@@ -7,7 +7,7 @@
     {
       "name": "llvm",
       "default-features": false,
-      "features": ["clang", "target-x86"]
+      "features": ["clang", "default-targets"]
     }
   ]
 }
