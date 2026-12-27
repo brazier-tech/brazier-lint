@@ -1,0 +1,150 @@
+name: Release
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build ${{ matrix.platform }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-2022
+            platform: windows-x64
+            extension: zip
+            clang: WindowsClang
+          - os: ubuntu-22.04
+            platform: linux-x64
+            extension: tar.gz
+            clang: LinuxClang
+    defaults:
+      run:
+        working-directory: brazier-lint
+        shell: pwsh
+    env:
+      ARCHIVE: brazier-lint-${{ matrix.platform }}.${{ matrix.extension }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup vcpkg
+        uses: lukka/run-vcpkg@v11
+        with:
+          vcpkgDirectory: '${{ github.workspace }}/vcpkg'
+          vcpkgJsonGlob: 'brazier-lint/vcpkg.json'
+
+      - name: Set VCPKG_ROOT
+        shell: bash
+        run: echo "VCPKG_ROOT=${{ github.workspace }}/vcpkg" >> "$GITHUB_ENV"
+
+      - name: Cache extracted LLVM SDK
+        uses: actions/cache@v4
+        with:
+          path: |
+            brazier-lint/out/build/_deps/*/.verified
+            brazier-lint/out/build/_deps/*/include
+            brazier-lint/out/build/_deps/*/lib
+            brazier-lint/out/build/_deps/*/bin
+          key: llvm-${{ matrix.platform }}-${{ hashFiles('brazier-lint/cmake/DownloadClang.cmake', format('brazier-lint/cmake/{0}.cmake', matrix.clang)) }}
+
+      - name: Cache vcpkg binaries
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/vcpkg-cache
+          key: vcpkg-${{ matrix.os }}-${{ hashFiles('brazier-lint/vcpkg.json', 'brazier-lint/cmake/triplets/*.cmake') }}
+
+      - name: Configure CMake
+        env:
+          VCPKG_DEFAULT_BINARY_CACHE: ${{ runner.temp }}/vcpkg-cache
+        run: |
+          New-Item -ItemType Directory -Force $env:VCPKG_DEFAULT_BINARY_CACHE | Out-Null
+          [string[]]$platform = if ($IsWindows) { '-A', 'x64' } else { '-DCMAKE_CXX_COMPILER=g++-12' }
+          cmake -S . -B out/build @platform -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTS=ON -DBUILD_APP=ON "-DCMAKE_TOOLCHAIN_FILE=$env:VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake"
+
+      - name: Build and test
+        run: cmake --build out/build --config Release --target brazier-lint check --parallel 3
+
+      - name: Package
+        run: cpack --config out/build/CPackConfig.cmake -C Release -B out/release
+
+      - name: Verify extracted archive
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          $dir = Join-Path $env:RUNNER_TEMP 'lint smoke'
+          New-Item -ItemType Directory $dir | Out-Null
+          if ($IsWindows) {
+            Expand-Archive "out/release/$env:ARCHIVE" $dir
+            $exe = './bin/brazier-lint.exe'
+            $library = './bin/libclang.dll'
+          } else {
+            tar -xzf "out/release/$env:ARCHIVE" -C $dir
+            $exe = './bin/brazier-lint'
+            $library = './lib/libclang.so'
+          }
+          $license = (Get-Content tests/License.txt -Raw).TrimEnd()
+          Set-Content "$dir/sample.cpp" @($license, '', '#include <stddef.h>')
+          Set-Location $dir
+          if (!(Test-Path $library -PathType Leaf) -or !(Test-Path 'lib/clang/*/include/stddef.h')) {
+            throw 'Missing libclang or builtin headers'
+          }
+          if ($IsLinux) {
+            Remove-Item Env:LD_LIBRARY_PATH -ErrorAction SilentlyContinue
+            $soname = (Get-Item $library).LinkTarget
+            if ($soname -notmatch '^libclang\.so\.\d+\.\d+$' -or
+                (Get-Item "lib/$soname").LinkTarget -notmatch '^libclang\.so\.\d+\.\d+\.\d+$') {
+              throw 'Invalid libclang symlink chain'
+            }
+            $dynamic = readelf -d $exe
+            if (!($dynamic -match '\((RUNPATH|RPATH)\).*\[\$ORIGIN/\.\./lib\]')) { throw 'Invalid RPATH' }
+            $deps = ldd $exe
+            $deps
+            if ($deps -match 'not found') { throw 'Unresolved dependency' }
+            $line = $deps | Where-Object { $_.TrimStart().StartsWith("$soname => ") }
+            if (!$line) { throw 'Missing libclang dependency' }
+            $loaded = ($line -split ' => ')[1] -replace ' \(0x[0-9a-f]+\)$',''
+            if ((realpath $loaded) -cne (realpath $library)) { throw 'Loaded external libclang' }
+          }
+          $version = & $exe --version
+          if ($version -notmatch '^BrazierLint (\d+\.\d+\.\d+)$') { throw 'Invalid version' }
+          if ($env:GITHUB_REF_TYPE -eq 'tag' -and $env:GITHUB_REF_NAME -cne "v$($Matches[1])") {
+            throw 'Version mismatch'
+          }
+          $output = & $exe --files sample.cpp 2>&1
+          $output
+          if ($output -match 'BL-CLANG' -or !($output -match 'BL-INCLUDE-EXTRA')) { throw 'Smoke test failed' }
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.platform }}
+          path: brazier-lint/out/release/${{ env.ARCHIVE }}
+          if-no-files-found: error
+          compression-level: 0
+
+  release:
+    needs: build
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: '*-x64'
+          merge-multiple: true
+      - name: Generate checksums and create draft
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          archives=(brazier-lint-windows-x64.zip brazier-lint-linux-x64.tar.gz)
+          sha256sum "${archives[@]}" > SHA256SUMS.txt
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
+            --verify-tag --draft --generate-notes "${archives[@]}" SHA256SUMS.txt
