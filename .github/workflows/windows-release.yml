@@ -1,0 +1,65 @@
+name: Windows release
+on:
+  workflow_dispatch:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-2022
+    timeout-minutes: 350
+    defaults:
+      run:
+        working-directory: brazier-lint
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with:
+          path: ~\AppData\Local\vcpkg\archives
+          key: windows-2022-x64-${{ hashFiles('brazier-lint/vcpkg.json', 'brazier-lint/cmake/triplets/x64-windows-brazier.cmake') }}
+      - name: Build and test Release
+        shell: cmd
+        run: |
+          call "%ProgramFiles%\Microsoft Visual Studio\2022\Enterprise\Common7\Tools\VsDevCmd.bat" -arch=x64 || exit /b 1
+          set "VCPKG_ROOT=%VCPKG_INSTALLATION_ROOT%"
+          cmake --preset x64-release || exit /b 1
+          cmake --build out/build/x64-release --target brazier-lint check || exit /b 1
+          cpack --config out/build/x64-release/CPackConfig.cmake -B out/release
+      - name: Verify extracted archive
+        run: |
+          $zip = Get-Item out/release/brazier-lint-windows-x64.zip
+          $dir = Join-Path $env:RUNNER_TEMP 'lint smoke'
+          Expand-Archive $zip.FullName $dir
+          Set-Location $dir
+          $version = & ./bin/brazier-lint.exe --version
+          if ($LASTEXITCODE -ne 0 -or $version -notmatch '^BrazierLint ([0-9.]+)$') { throw 'Invalid version' }
+          if ($env:GITHUB_REF_TYPE -eq 'tag' -and $env:GITHUB_REF_NAME -ne "v$($Matches[1])") { throw 'Version mismatch' }
+          @((Get-Content "$env:GITHUB_WORKSPACE/brazier-lint/app/Main.cpp" -TotalCount 7)) + @('', '#include <stddef.h>') | Set-Content sample.cpp
+          $output = & ./bin/brazier-lint.exe --files sample.cpp 2>&1
+          $output
+          if ($LASTEXITCODE -ne 0 -or $output -match 'BL-CLANG' -or !($output -match 'BL-INCLUDE-EXTRA')) { throw 'Smoke test failed' }
+          Set-Location $zip.DirectoryName
+          (Get-FileHash $zip.Name).Hash.ToLower() + '  ' + $zip.Name | Set-Content SHA256SUMS.txt -Encoding ascii
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-x64
+          path: |
+            brazier-lint/out/release/*.zip
+            brazier-lint/out/release/SHA256SUMS.txt
+          if-no-files-found: error
+  release:
+    if: github.ref_type == 'tag'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-x64
+      - run: gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --draft --generate-notes *.zip SHA256SUMS.txt
+        env:
+          GH_TOKEN: ${{ github.token }}
