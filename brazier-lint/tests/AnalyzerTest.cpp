@@ -57,7 +57,7 @@ namespace {
         EXPECT_EQ(SourceContext::visual_width("abc\t"), 4u);
 
         EXPECT_EQ(SourceContext::visual_width("abcd\t"), 8u);
-        EXPECT_EQ(SourceContext::visual_width("РЎРЏРЎвЂЎР ВµР в„–Р С”Р В°\t"), 8u);
+        EXPECT_EQ(SourceContext::visual_width("ячейка\t"), 8u);
     }
 
     TEST(AnalyzerTest, AcceptsExactly150Columns) {
@@ -78,7 +78,7 @@ namespace {
     }
 
     TEST(AnalyzerTest, ReportsFirstTrailingWhitespaceAtVisualColumn) {
-        const auto results = analyze(LICENSE + "\tР Р‡; \t\r\n");
+        const auto results = analyze(LICENSE + "\tЯ; \t\r\n");
 
         ASSERT_EQ(results.size(), 1u);
         EXPECT_EQ(results.front().column, 7u);

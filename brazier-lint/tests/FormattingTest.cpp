@@ -215,9 +215,9 @@ namespace {
         const std::string value(150 - 4 - prefix.size() - suffix.size() - 1, 'a');
         const auto check = [&](std::string s) { return format("void f() {\n\t" + prefix + s + suffix + "\n}"); };
 
-        clean(check(value + "СЏ"));
+        clean(check(value + "я"));
 
-        EXPECT_EQ(hits(check(value + "СЏСЏ"), "BL-LAMBDA"), 1);
+        EXPECT_EQ(hits(check(value + "яя"), "BL-LAMBDA"), 1);
     }
 
     TEST(FormattingTest, TemplateCommasDoNotChangeTheAnchor) {

@@ -404,9 +404,12 @@ private:
         EXPECT_EQ(hits(issues, "BL-CLASS-START"), 1);
         EXPECT_EQ(hits(issues, "BL-CLASS-EMPTY"), 1);
 
-        for (const auto& issue : issues)
-            if (issue.code != "BL-CLASS-ORDER")
-                EXPECT_EQ(issue.severity, Severity::Error);
+        for (const auto& issue : issues) {
+            if (issue.code == "BL-CLASS-ORDER")
+                continue;
+
+            EXPECT_EQ(issue.severity, Severity::Error);
+        }
     }
 
 }

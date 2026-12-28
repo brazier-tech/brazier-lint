@@ -101,7 +101,7 @@ template<class T> T read(T x);)cpp");
     }
 
     TEST(DocumentationTest, ChecksLanguageAndBrief) {
-        const auto issues = docs(R"cpp(/** Р—Р°РїСѓСЃРєР°РµС‚ СЃРµСЂРІРµСЂ. */
+        const auto issues = docs(R"cpp(/** Запускает сервер. */
 void run();)cpp");
 
         EXPECT_EQ(hits(issues, "BL-DOC-BRIEF"), 1);
