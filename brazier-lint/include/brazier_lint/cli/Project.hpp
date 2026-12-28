@@ -11,6 +11,7 @@
 #include <filesystem>
 #include <map>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace brazier_lint {
@@ -50,8 +51,9 @@ namespace brazier_lint {
      *
      * @param database Commands indexed by absolute source path.
      * @param file Source or header to analyze.
+     * @param bytes Source text for resolving includes in unlisted translation units.
      * @return Matching flags, or an empty list when no command applies.
      */
-    CompileFlags file_flags(const CompilationDatabase& database, const std::filesystem::path& file);
+    CompileFlags file_flags(const CompilationDatabase& database, const std::filesystem::path& file, std::string_view bytes = {});
 
 }

@@ -10,6 +10,8 @@
 
 #include <algorithm>
 #include <memory>
+#include <regex>
+#include <set>
 #include <stdexcept>
 #include <string_view>
 
@@ -202,14 +204,127 @@ namespace brazier_lint {
         return database;
     }
 
-    CompileFlags file_flags(const CompilationDatabase& database, const fs::path& file) {
+    using IncludeDir = std::pair<std::string, std::string>;
+
+    static std::vector<IncludeDir> include_dirs(const CompileFlags& flags) {
+        std::vector<IncludeDir> result;
+
+        for (std::size_t i = 0; i + 1 < flags.size(); ++i) {
+            const auto& option = flags[i];
+
+            if (option == "-I" || option == "-isystem" || option == "-iquote")
+                result.emplace_back(option, flags[++i]);
+            else if (option == "-D" || option == "-U" || option == "-include" || option == "-isysroot"
+                     || option == "--sysroot" || option == "-resource-dir")
+                ++i;
+        }
+
+        return result;
+    }
+
+    static CompileFlags source_includes(const CompilationDatabase& database, const fs::path& path, std::string_view bytes) {
+        using SearchPath = std::vector<IncludeDir>;
+        std::map<SearchPath, std::pair<bool, int>> candidates;
+        std::set<IncludeDir> available;
+
+        for (const auto& [source, flags] : database) {
+            if (source.extension() != ".cpp")
+                continue;
+
+            const auto dirs = include_dirs(flags);
+            const auto relative = source.parent_path().lexically_relative(path.parent_path());
+            const int distance = static_cast<int>(std::distance(relative.begin(), relative.end()));
+            const auto rank = std::pair{ source.stem() == path.stem(), -distance };
+
+            auto [it, inserted] = candidates.try_emplace(dirs, rank);
+
+            if (!inserted)
+                it->second = std::max(it->second, rank);
+
+            available.insert(dirs.begin(), dirs.end());
+        }
+
+        if (candidates.empty())
+            return {};
+
+        std::set<IncludeDir> required;
+        static const std::regex directive(R"re((?:^|\n)[ \t]*#[ \t]*include[ \t]*(?:<([^>\r\n]+)>|"([^"\r\n]+)"))re");
+
+        for (std::regex_iterator<std::string_view::const_iterator> it(bytes.begin(), bytes.end(), directive), end; it != end; ++it) {
+            const bool quoted = (*it)[2].matched;
+            const fs::path name = (*it)[quoted ? 2 : 1].str();
+            std::error_code ec;
+
+            if (name.has_root_path() || (quoted && fs::is_regular_file(path.parent_path() / name, ec)))
+                continue;
+
+            const IncludeDir* match = nullptr;
+
+            for (const auto& dir : available) {
+                if ((!quoted && dir.first == "-iquote") || !fs::is_regular_file(fs::path(dir.second) / name, ec))
+                    continue;
+
+                if (match) {
+                    match = nullptr;
+                    break;
+                }
+
+                match = &dir;
+            }
+
+            if (match)
+                required.insert(*match);
+        }
+
+        const auto contains = [](const SearchPath& dirs, const IncludeDir& dir) {
+            return std::find(dirs.begin(), dirs.end(), dir) != dirs.end();
+        };
+
+        const SearchPath* best = nullptr;
+        std::pair<bool, int> score;
+
+        for (const auto& [dirs, rank] : candidates) {
+            if (!std::all_of(required.begin(), required.end(), [&](const auto& dir) { return contains(dirs, dir); }))
+                continue;
+
+            if (!best || rank > score) {
+                best = &dirs;
+                score = rank;
+            }
+        }
+
+        if (!best) {
+            required.clear();
+            best = &candidates.begin()->first;
+        }
+
+        CompileFlags result;
+
+        for (const auto& dir : *best) {
+            const bool common = std::all_of(candidates.begin(), candidates.end(), [&](const auto& entry) {
+                return contains(entry.first, dir);
+            });
+
+            if (common || required.contains(dir)) {
+                result.push_back(dir.first);
+                result.push_back(dir.second);
+            }
+        }
+
+        return result;
+    }
+
+    CompileFlags file_flags(const CompilationDatabase& database, const fs::path& file, std::string_view bytes) {
         const auto path = fs::absolute(file).lexically_normal();
         const auto exact = database.find(path);
 
         if (exact != database.end())
             return exact->second;
 
-        if (file.extension() != ".hpp" && file.extension() != ".cpp")
+        if (file.extension() == ".cpp")
+            return source_includes(database, path, bytes);
+
+        if (file.extension() != ".hpp")
             return {};
 
         const CompileFlags* best = nullptr;
@@ -220,9 +335,6 @@ namespace brazier_lint {
                 continue;
 
             const bool same_directory = source.parent_path() == path.parent_path();
-
-            if (file.extension() == ".cpp" && !same_directory && source.stem() != path.stem())
-                continue;
 
             int rank = source.stem() == path.stem() ? 1000 : 0;
 

@@ -241,7 +241,7 @@ namespace brazier_lint {
                 continue;
             }
 
-            auto flags = file_flags(database, path);
+            auto flags = file_flags(database, path, bytes);
 
             flags.insert(flags.end(), options.extra.begin(), options.extra.end());
 
