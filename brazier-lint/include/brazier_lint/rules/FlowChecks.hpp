@@ -16,12 +16,12 @@
 #include <set>
 #include <utility>
 
-#include "ClassRule.hpp"
-#include "DocumentationRule.hpp"
-#include "FormattingRule.hpp"
-#include "HeaderRule.hpp"
-#include "IncludeRule.hpp"
-#include "NamingRule.hpp"
+#include "brazier_lint/rules/ClassRule.hpp"
+#include "brazier_lint/rules/DocumentationRule.hpp"
+#include "brazier_lint/rules/FormattingRule.hpp"
+#include "brazier_lint/rules/HeaderRule.hpp"
+#include "brazier_lint/rules/IncludeRule.hpp"
+#include "brazier_lint/rules/NamingRule.hpp"
 #include "brazier_lint/rules/FlowRule.hpp"
 
 namespace brazier_lint {

@@ -294,6 +294,68 @@ void test() {
         EXPECT_EQ(hits(format("void f(void* p) {\n    auto q = static_cast<int *>(p);\n}"), "BL-POINTER"), 1);
     }
 
+    TEST(FormattingTest, AssignmentColumns) {
+        const auto aligned = format("int a    = 1;\nint name = 2;");
+
+        EXPECT_EQ(hits(aligned, "BL-OPERATOR"), 0);
+        EXPECT_EQ(hits(aligned, "BL-ASSIGN-ALIGN"), 0);
+
+        const auto group = format("int a = 1;\nint name = 2;\nint other = 3;");
+
+        EXPECT_EQ(hits(group, "BL-ASSIGN-ALIGN"), 0);
+        EXPECT_EQ(hits(format("int a = 1;\n\nint name = 2;"), "BL-ASSIGN-ALIGN"), 0);
+        EXPECT_EQ(hits(format("int n=1;"), "BL-OPERATOR"), 2);
+    }
+
+    TEST(FormattingTest, WarnsOnlyForMixedAssignmentAlignment) {
+        const auto mixed = format("int a    = 1;\nint name = 2;\nint b = 3;\nint c = 4;");
+
+        EXPECT_EQ(hits(mixed, "BL-ASSIGN-ALIGN"), 1);
+        EXPECT_EQ(hits(mixed, "BL-OPERATOR"), 0);
+        EXPECT_EQ(hits(format("int a = 1;\nint name = 2;\nint b    = 3;"), "BL-ASSIGN-ALIGN"), 1);
+        EXPECT_EQ(hits(format("int a    = 1;\nint name = 2;\n\nint b = 3;"), "BL-ASSIGN-ALIGN"), 0);
+
+        const auto excess = format("int a      = 1;\nint name = 2;");
+
+        EXPECT_EQ(hits(excess, "BL-ASSIGN-ALIGN"), 0);
+        EXPECT_EQ(hits(excess, "BL-OPERATOR"), 1);
+    }
+
+    TEST(FormattingTest, PaddingRequiresAlignment) {
+        EXPECT_EQ(hits(format("int a     = 1;"), "BL-OPERATOR"), 1);
+        EXPECT_EQ(hits(format("int a    = 1;\n\nint name = 2;"), "BL-OPERATOR"), 1);
+        EXPECT_EQ(hits(format("int name = 2;\nint a    = 1;"), "BL-OPERATOR"), 0);
+        EXPECT_EQ(hits(format("int a     = 1;\nint name  = 2;"), "BL-OPERATOR"), 2);
+        EXPECT_EQ(hits(format("int a = 1;\nint name = 2;"), "BL-OPERATOR"), 0);
+    }
+
+    TEST(FormattingTest, RouterChains) {
+        const std::string head = "namespace brazier { struct Router { Router& operator<<(int); }; }\n"
+                                 "#define R(x) (x)\n#define CORS(x) (x)\n"
+                                 "brazier::Router& run(brazier::Router& router) {\n    return router << R(1)";
+
+        const auto aligned = format(head + "\n                  << CORS(2);\n}");
+
+        EXPECT_EQ(hits(aligned, "BL-CHAIN-LENGTH"), 0);
+        EXPECT_EQ(hits(aligned, "BL-ALIGN"), 0);
+        EXPECT_EQ(hits(aligned, "BL-ROUTE-LINE"), 0);
+        EXPECT_EQ(hits(format(head + " << CORS(2);\n}"), "BL-ROUTE-LINE"), 1);
+        EXPECT_EQ(hits(format(head + "\n           << CORS(2);\n}"), "BL-ALIGN"), 1);
+    }
+
+    TEST(FormattingTest, ChainLengthBoundary) {
+        const std::string head = "struct Stream { Stream& operator<<(const char*); };\nvoid run(Stream& out) {\n";
+        const std::string line = "    out << \"\" << \"\";";
+        const auto sample = [&](int width) {
+            return format(head + "    out << \"" + std::string(width - line.size(), 'a') + "\"\n        << \"\";\n}");
+        };
+
+        EXPECT_EQ(hits(sample(150), "BL-CHAIN-LENGTH"), 1);
+        EXPECT_EQ(hits(sample(151), "BL-CHAIN-LENGTH"), 0);
+        EXPECT_EQ(hits(sample(151), "BL-ALIGN"), 0);
+        EXPECT_EQ(hits(format("int run(int n) {\n    return n >> 1\n             >> 2;\n}"), "BL-CHAIN-LENGTH"), 1);
+    }
+
     TEST(FormattingTest, ElseAlignsWithConditional) {
         const auto sample = "void f(bool ok) {\n    if (ok) {\n        return;\n    }\n        else {\n            return;\n        }\n}";
 

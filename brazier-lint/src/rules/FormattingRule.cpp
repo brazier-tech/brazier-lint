@@ -6,10 +6,11 @@
  * LICENSE file in the root directory of this source tree.
  */
 
-#include "FormattingRule.hpp"
+#include "brazier_lint/rules/FormattingRule.hpp"
 
 #include <algorithm>
 #include <set>
+#include <map>
 #include <utility>
 
 namespace brazier_lint {
@@ -88,6 +89,15 @@ namespace brazier_lint {
             std::vector<bool> operators_;
             std::vector<bool> pointers_;
             std::set<std::pair<Index, Text>> issued_;
+            struct Chain {
+                Index end = 0;
+                bool router = false;
+                std::set<Index> ops;
+            };
+
+            std::map<Index, Chain> chains_;
+            std::set<Index> continuations_;
+            std::set<Index> aligned_assignments_;
             std::vector<Region> statements_;
             std::vector<std::pair<CXCursor, Index>> bodies_;
 
@@ -286,6 +296,21 @@ namespace brazier_lint {
                 if (op > begin && op < end && binary(word(op))) {
                     operators_[op] = true;
                     operands_[op] = std::min(operands_[op], begin);
+
+                    if (one_of(word(op), { "<<", ">>" })) {
+                        auto& chain = chains_[begin];
+                        chain.ops.insert(op);
+                        chain.end = std::max(chain.end, end);
+
+                        const auto type = clang_getCanonicalType(clang_getCursorType(args.front()));
+                        const auto spelling = clang_getTypeSpelling(type);
+                        const auto* name = clang_getCString(spelling);
+
+                        if (name && Text(name) == "brazier::Router")
+                            chain.router = true;
+
+                        clang_disposeString(spelling);
+                    }
                 }
             }
 
@@ -441,6 +466,101 @@ namespace brazier_lint {
                 return i;
             }
 
+            void check_chains() {
+                for (const auto& [begin, chain] : chains_) {
+                    const auto first = *chain.ops.begin();
+                    auto previous = first;
+                    bool wrapped = false;
+
+                    for (const auto op : chain.ops) {
+                        if (op == first)
+                            continue;
+
+                        if (line(op) != end_line(op - 1)) {
+                            wrapped = true;
+                            continuations_.insert(op);
+
+                            if (column(op) != column(first))
+                                error(op, "BL-ALIGN", "Align with the first operator at column " + std::to_string(column(first)) + ".");
+                        }
+                        else if (chain.router && line(op) == line(previous)) {
+                            error(op, "BL-ROUTE-LINE", "Put each router registration on a separate line.");
+                        }
+
+                        previous = op;
+                    }
+
+                    if (!chain.router && (wrapped || line(first) != end_line(first - 1))
+                        && folded_width(begin, chain.end, NONE, NONE) <= 150)
+                        error(first, "BL-CHAIN-LENGTH", "This operator chain fits on one line (150 columns or fewer).");
+                }
+            }
+
+            void assignment_groups() {
+                std::vector<Index> group;
+                Index target = 0;
+
+                const auto finish = [&]() {
+                    bool padded = false;
+                    Index mismatch = NONE;
+
+                    for (const auto op : group) {
+                        if (gap(op) == " ") {
+                            if (column(op) != target && mismatch == NONE)
+                                mismatch = op;
+                        }
+                        else if (group.size() > 1 && column(op) == target) {
+                            aligned_assignments_.insert(op);
+                            padded = true;
+                        }
+                    }
+
+                    if (padded && mismatch != NONE)
+                        findings_.push_back({ source_.path(), line(mismatch), column(mismatch), Severity::Warning, "BL-ASSIGN-ALIGN",
+                                              "Use consistent alignment or a single space before each assignment operator." });
+
+                    group.clear();
+                    target = 0;
+                };
+
+                for (Index i = 1; i + 1 < tokens_.size(); ++i) {
+                    if (ignored_[i] || word(i) != "=" || word(i - 1) == "operator")
+                        continue;
+
+                    auto start = i;
+                    auto end = i;
+
+                    while (start && line(start - 1) == line(i))
+                        --start;
+
+                    while (end + 1 < tokens_.size() && line(end + 1) == line(i))
+                        ++end;
+
+                    if (start == i || word(end) != ";" || !leading(start) || ignored_[start])
+                        continue;
+
+                    bool nested = false;
+
+                    for (auto k = start; k < i; ++k)
+                        if (one_of(word(k), { ";", "=" }) || (one_of(word(k), { "(", "[", "{" }) && mate_[k] > i))
+                            nested = true;
+
+                    if (nested || gap(i).empty() || gap(i + 1).empty())
+                        continue;
+
+                    if (gap(i).find_first_not_of(" \t") != Text::npos)
+                        continue;
+
+                    if (!group.empty() && (line(i) != line(group.back()) + 1 || indent(i) != indent(group.back())))
+                        finish();
+
+                    group.push_back(i);
+                    target = std::max(target, column(i - 1) + SourceContext::visualWidth(word(i - 1)) + 1);
+                }
+
+                finish();
+            }
+
             void check_operator(Index i) {
                 if (!i || i + 1 >= tokens_.size() || pointers_[i] || word(i - 1) == "operator")
                     return;
@@ -448,11 +568,14 @@ namespace brazier_lint {
                 if (line(i) != end_line(i - 1)) {
                     const auto first = std::min(anchor(i), operands_[i]);
 
-                    if (first < i && column(first) != column(i))
+                    if (!continuations_.contains(i) && first < i && column(first) != column(i))
                         error(i, "BL-ALIGN", "Align the operator with the expression at column " + std::to_string(column(first)) + ".");
                 }
                 else {
-                    spacing(i, true, "BL-OPERATOR", "Insert a space before the binary operator.");
+                    if (word(i) == "=" && !gap(i).empty() && !aligned_assignments_.contains(i))
+                        spacing(i, true, "BL-OPERATOR", "Use one space before = unless aligning assignments.");
+                    else if (!aligned_assignments_.contains(i))
+                        spacing(i, true, "BL-OPERATOR", "Insert a space before the binary operator.");
                 }
 
                 if (line(i + 1) != end_line(i)) {
@@ -597,7 +720,7 @@ namespace brazier_lint {
                         if (between.find_first_not_of(" \t\r\n") != Text::npos)
                             return NONE;
 
-                        const bool body_space = i == open || i == open + 1 || i == close;
+                        const bool body_space = open != NONE && (i == open || i == open + 1 || i == close);
 
                         if (body_space || !between.empty())
                             ++width;
@@ -683,6 +806,8 @@ namespace brazier_lint {
                 for (auto node : nodes)
                     inspect(node);
 
+                check_chains();
+                assignment_groups();
                 syntax();
 
                 for (const auto& [compound, lambda] : bodies_)

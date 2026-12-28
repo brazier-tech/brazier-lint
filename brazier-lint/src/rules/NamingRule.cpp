@@ -6,7 +6,7 @@
  * LICENSE file in the root directory of this source tree.
  */
 
-#include "NamingRule.hpp"
+#include "brazier_lint/rules/NamingRule.hpp"
 
 #include <algorithm>
 #include <string_view>

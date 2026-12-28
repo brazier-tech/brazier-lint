@@ -6,7 +6,7 @@
  * LICENSE file in the root directory of this source tree.
  */
 
-#include "HeaderRule.hpp"
+#include "brazier_lint/rules/HeaderRule.hpp"
 
 #include <algorithm>
 

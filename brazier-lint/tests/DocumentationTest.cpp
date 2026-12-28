@@ -33,6 +33,16 @@ namespace {
         return static_cast<int>(std::count_if(results.begin(), results.end(), [&](const auto& issue) { return issue.code == code; }));
     }
 
+    TEST(DocumentationTest, MalformedBriefHasOneDiagnostic) {
+        const auto issues = docs("/* @brief Opening price. */\nstruct Candle {};");
+
+        EXPECT_EQ(hits(issues, "BL-DOC-FORMAT"), 1);
+        EXPECT_EQ(hits(issues, "BL-COMMENT"), 0);
+        EXPECT_EQ(hits(issues, "BL-DOC-MISSING"), 0);
+        EXPECT_EQ(hits(issues, "BL-DOC-LAYOUT"), 0);
+        EXPECT_EQ(hits(docs("/* Ordinary comment */\nstruct Candle {};"), "BL-COMMENT"), 1);
+    }
+
     TEST(DocumentationTest, RequiresAllMembers) {
         const auto issues = docs(R"cpp(class Sample {
     Sample(); ~Sample(); int n_; static int count_; void run();

@@ -6,7 +6,7 @@
  * LICENSE file in the root directory of this source tree.
  */
 
-#include "IncludeRule.hpp"
+#include "brazier_lint/rules/IncludeRule.hpp"
 
 namespace brazier_lint {
 
@@ -160,6 +160,7 @@ namespace brazier_lint {
         bool own = false;
 
         Group last = Group::Own;
+        std::string last_library;
         unsigned previous = 0;
 
         for (const auto directive : directives_) {
@@ -199,17 +200,26 @@ namespace brazier_lint {
             if (marker && marker != (local ? '"' : '<'))
                 report("STYLE", local ? "Use double quotes." : "Use angle brackets.");
 
+            auto layout = group;
+
+            if (marker && group != Group::Own)
+                layout = marker == '"' ? Group::Internal : standard_header(name) ? Group::Standard : Group::External;
+
+            const auto library = name.substr(0, name.find_first_of("/\\"));
+
             if (group == Group::Own) {
                 own = true;
 
                 if (previous)
                     report("OWN", "Include the matching header first.");
             }
-            else if (group < last) {
+            else if (layout < last && marker == (local ? '"' : '<')) {
                 report("ORDER", "Order includes by group: external, standard, project.");
             }
 
-            if (previous && last != group && !separated(source, previous, pos.line))
+            const bool different_library = layout == Group::External && last == layout && library != last_library;
+
+            if (previous && (last != layout || different_library) && !separated(source, previous, pos.line))
                 report("GAP", "Separate include groups with a blank line.");
 
             if (cpp && group == Group::Internal) {
@@ -219,7 +229,8 @@ namespace brazier_lint {
                 report("EXTRA", "Additional include in a .cpp file.", Severity::Warning);
             }
 
-            last = group;
+            last = layout;
+            last_library = library;
             previous = pos.line;
         }
 

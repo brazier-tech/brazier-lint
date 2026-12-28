@@ -6,7 +6,7 @@
  * LICENSE file in the root directory of this source tree.
  */
 
-#include "ClassRule.hpp"
+#include "brazier_lint/rules/ClassRule.hpp"
 
 namespace brazier_lint {
 

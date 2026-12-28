@@ -6,7 +6,7 @@
  * LICENSE file in the root directory of this source tree.
  */
 
-#include "FlowRule.hpp"
+#include "brazier_lint/rules/FlowChecks.hpp"
 
 namespace brazier_lint {
 
@@ -375,7 +375,7 @@ namespace brazier_lint {
                     emit(start(node), "BL-DEFAULT", "This switch has no default case.", Severity::Warning);
             }
 
-            void check_body(Cursor body, bool braces, Position owner, unsigned header_end, bool loop) {
+            void check_body(Cursor body, bool braces, Position owner, unsigned header_end, bool loop, bool in_chain = false) {
                 const auto first = start(body);
                 const auto is_block = body.kind == CXCursor_CompoundStmt;
 
@@ -385,7 +385,7 @@ namespace brazier_lint {
                 if (is_block) {
                     const auto nodes = children(body);
 
-                    if (!braces && nodes.size() == 1)
+                    if (!in_chain && !braces && nodes.size() == 1)
                         emit(first, "BL-BRACES", "Remove braces around a single statement.");
 
                     if (loop && nodes.empty() && finish(body).offset != first.offset + 2)
@@ -420,7 +420,7 @@ namespace brazier_lint {
                     emit(keyword, "BL-LINK-LINE", "Start else or catch on a new line.");
             }
 
-            void condition(Cursor node, bool in_chain = false) {
+            void condition(Cursor node, Position chain_owner = {}) {
                 const auto first = start(node);
 
                 const auto begin = index(first.offset);
@@ -475,7 +475,9 @@ namespace brazier_lint {
 
                 const bool has_else = is_if && nodes.end() - first_body >= 2;
 
-                check_body(*first_body, has_else || in_chain, first, header_end, !is_if);
+                const auto owner = chain_owner.line ? chain_owner : first;
+
+                check_body(*first_body, false, owner, header_end, !is_if, has_else || chain_owner.line != 0);
 
                 if (!has_else)
                     return;
@@ -489,10 +491,12 @@ namespace brazier_lint {
                     linked(*first_body, keyword);
 
                 if (alternative.kind == CXCursor_IfStmt) {
-                    condition(alternative, true);
+                    condition(alternative, owner);
                 }
                 else {
-                    check_body(alternative, true, first, header_end, false);
+                    const auto else_line = word(keyword) == "else" ? tokens_[keyword].pos.line : header_end;
+
+                    check_body(alternative, false, owner, else_line, false, true);
                 }
             }
 
@@ -590,7 +594,9 @@ namespace brazier_lint {
                         const bool license = preamble && marker;
 
                         const auto prefix = spelling.substr(0, 3);
-                        const bool doc = prefix == "/**" || prefix == "///" || prefix == "/*!" || prefix == "//!";
+                        const bool malformed = prefix != "/**" && prefix != "/*!" && spelling.starts_with("/*")
+                                               && (spelling.find("@brief") != spelling.npos || spelling.find("\\brief") != spelling.npos);
+                        const bool doc = malformed || prefix == "/**" || prefix == "///" || prefix == "/*!" || prefix == "//!";
 
                         if (!license && doc && source_.path().extension() == ".hpp")
                             checks_.documentation.collect({ pos, spelling }, source_);

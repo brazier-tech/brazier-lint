@@ -80,6 +80,13 @@ Logger l;)cpp");
         EXPECT_EQ(issues.size(), 3u);
     }
 
+    TEST(IncludeTest, ExternalLibraryBoundaries) {
+        EXPECT_EQ(hits(includes("#include <boost/asio.hpp>\n#include <Feature.hpp>\n"), "BL-INCLUDE-GAP"), 1);
+        EXPECT_EQ(hits(includes("#include <boost/asio.hpp>\n\n#include <Feature.hpp>\n"), "BL-INCLUDE-GAP"), 0);
+        EXPECT_EQ(hits(includes("#include \"boost/asio.hpp\"\n#include \"Logger.hpp\"\n"), "BL-INCLUDE-GAP"), 0);
+        EXPECT_EQ(hits(includes("#include <vector>\n#include <algorithm>\n"), "BL-INCLUDE-GAP"), 0);
+    }
+
     TEST(IncludeTest, MissingGroupGap) {
         const auto issues = includes(R"cpp(#include <vector>
 // comment

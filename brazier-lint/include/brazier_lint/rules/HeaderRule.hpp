@@ -10,7 +10,7 @@
 
 #include <set>
 
-#include "FormattingRule.hpp"
+#include "brazier_lint/rules/FormattingRule.hpp"
 
 namespace brazier_lint {
 

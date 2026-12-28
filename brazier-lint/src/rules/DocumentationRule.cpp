@@ -6,7 +6,7 @@
  * LICENSE file in the root directory of this source tree.
  */
 
-#include "DocumentationRule.hpp"
+#include "brazier_lint/rules/DocumentationRule.hpp"
 
 #include <algorithm>
 #include <regex>
@@ -65,7 +65,12 @@ namespace brazier_lint {
 
             static const std::regex cyrillic(R"([\xD0-\xD3][\x80-\xBF])");
 
-            auto body = token.text.substr(3);
+            const bool malformed = token.text.starts_with("/*") && !token.text.starts_with("/**") && !token.text.starts_with("/*!");
+
+            if (malformed)
+                report("FORMAT", "Expected '/**' instead of '/*' to begin a Doxygen comment.");
+
+            auto body = token.text.substr(malformed ? 2 : 3);
 
             if (body.starts_with("<"))
                 body.remove_prefix(1);
@@ -96,7 +101,7 @@ namespace brazier_lint {
 
             const bool brief_only = tags.size() == 1 && tags.contains("brief") && paragraphs.find("\n\n") == paragraphs.npos;
 
-            if (brief_only && (!token.text.starts_with("/**") || token.text.find('\n') != token.text.npos))
+            if (brief_only && !malformed && (!token.text.starts_with("/**") || token.text.find('\n') != token.text.npos))
                 report("LAYOUT", "Put a standalone brief on one line as /** @brief ... */.");
 
             return tags;
