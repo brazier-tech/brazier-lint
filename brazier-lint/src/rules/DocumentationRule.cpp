@@ -8,10 +8,6 @@
 
 #include "brazier_lint/rules/DocumentationRule.hpp"
 
-#include <algorithm>
-#include <regex>
-#include <set>
-
 namespace brazier_lint {
 
     namespace {
@@ -42,7 +38,7 @@ namespace brazier_lint {
 
             void operator()(std::string code, std::string message, Severity severity = Severity::Error) const {
                 const auto prefix = source.line(pos.line).substr(0, pos.column - 1);
-                const auto column = 1 + SourceContext::visualWidth(prefix);
+                const auto column = 1 + SourceContext::visual_width(prefix);
 
                 findings.push_back({ source.path(), pos.line, column, severity, "BL-DOC-" + code, std::move(message) });
             }
@@ -80,6 +76,7 @@ namespace brazier_lint {
 
             const auto paragraphs = trim(std::regex_replace(std::string(body), leader, "\n"));
             const auto text = std::regex_replace(std::string(body), leader, " ");
+
             Tags tags;
 
             for (std::sregex_iterator it(text.begin(), text.end(), tag), end; it != end;) {

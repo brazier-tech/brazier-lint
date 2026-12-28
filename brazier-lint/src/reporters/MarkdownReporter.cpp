@@ -8,14 +8,12 @@
 
 #include "brazier_lint/reporters/MarkdownReporter.hpp"
 
-#include <ostream>
-
 namespace brazier_lint {
 
     static std::string cell(std::string_view path) {
         std::string result;
 
-        for (char ch : path) {
+        for (char ch : path)
             if (ch == '\n' || ch == '\r') {
                 result += ' ';
             }
@@ -25,7 +23,6 @@ namespace brazier_lint {
             else {
                 result += ch;
             }
-        }
 
         return result;
     }

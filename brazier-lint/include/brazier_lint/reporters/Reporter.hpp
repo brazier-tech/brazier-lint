@@ -8,8 +8,10 @@
 
 #pragma once
 
+#include <algorithm>
 #include <iosfwd>
 #include <string_view>
+#include <utility>
 
 #include "brazier_lint/core/Diagnostic.hpp"
 

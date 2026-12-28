@@ -8,14 +8,12 @@
 
 #include "brazier_lint/reporters/GitHubReporter.hpp"
 
-#include <ostream>
-
 namespace brazier_lint {
 
     static std::string escape(std::string_view text, bool property) {
         std::string result;
 
-        for (char ch : text) {
+        for (char ch : text)
             if (ch == '%') {
                 result += "%25";
             }
@@ -34,7 +32,6 @@ namespace brazier_lint {
             else {
                 result += ch;
             }
-        }
 
         return result;
     }

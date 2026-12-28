@@ -8,6 +8,7 @@
 
 #pragma once
 
+#include <algorithm>
 #include <set>
 
 #include "brazier_lint/rules/FormattingRule.hpp"

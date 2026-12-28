@@ -6,13 +6,7 @@
  * LICENSE file in the root directory of this source tree.
  */
 
-#include <gtest/gtest.h>
-
-#include <algorithm>
-#include <string>
-#include <utility>
-
-#include "brazier_lint/rules/FlowRule.hpp"
+#include "DocumentationTest.hpp"
 
 namespace {
 
@@ -38,8 +32,10 @@ namespace {
 
         EXPECT_EQ(hits(issues, "BL-DOC-FORMAT"), 1);
         EXPECT_EQ(hits(issues, "BL-COMMENT"), 0);
+
         EXPECT_EQ(hits(issues, "BL-DOC-MISSING"), 0);
         EXPECT_EQ(hits(issues, "BL-DOC-LAYOUT"), 0);
+
         EXPECT_EQ(hits(docs("/* Ordinary comment */\nstruct Candle {};"), "BL-COMMENT"), 1);
     }
 
@@ -105,7 +101,7 @@ template<class T> T read(T x);)cpp");
     }
 
     TEST(DocumentationTest, ChecksLanguageAndBrief) {
-        const auto issues = docs(R"cpp(/** Запускает сервер. */
+        const auto issues = docs(R"cpp(/** Р—Р°РїСѓСЃРєР°РµС‚ СЃРµСЂРІРµСЂ. */
 void run();)cpp");
 
         EXPECT_EQ(hits(issues, "BL-DOC-BRIEF"), 1);

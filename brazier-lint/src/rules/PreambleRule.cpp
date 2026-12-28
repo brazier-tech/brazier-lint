@@ -8,9 +8,6 @@
 
 #include "brazier_lint/rules/PreambleRule.hpp"
 
-#include <array>
-#include <regex>
-
 namespace brazier_lint {
 
     static std::string_view trim(std::string_view text) {
@@ -34,7 +31,7 @@ namespace brazier_lint {
 
     static std::size_t check_license(const SourceContext& source, Diagnostics& findings) {
         for (std::size_t i = 0; i < LICENSE.size(); ++i) {
-            if (i < source.lineCount() && source.line(i + 1) == LICENSE[i])
+            if (i < source.line_count() && source.line(i + 1) == LICENSE[i])
                 continue;
 
             const auto message = "License mismatch. Expected: " + std::string(LICENSE[i]);
@@ -58,9 +55,9 @@ namespace brazier_lint {
 
         const auto end = check_license(source, findings);
 
-        const auto blank_after = [&](std::size_t number) { return number < source.lineCount() && trim(source.line(number + 1)).empty(); };
+        const auto blank_after = [&](std::size_t number) { return number < source.line_count() && trim(source.line(number + 1)).empty(); };
 
-        if (end && end < source.lineCount() && !blank_after(end))
+        if (end && end < source.line_count() && !blank_after(end))
             findings.push_back({ source.path(), end + 1, 1, Severity::Error, "BL-LICENSE-GAP", "Insert a blank line after the license." });
 
         if (extension != ".hpp")
@@ -70,7 +67,7 @@ namespace brazier_lint {
 
         bool in_comment = false;
 
-        for (auto number = end + 1; number <= source.lineCount(); ++number) {
+        for (auto number = end + 1; number <= source.line_count(); ++number) {
             const auto text = trim(source.line(number));
 
             if (in_comment || text.starts_with("/*")) {
@@ -83,7 +80,7 @@ namespace brazier_lint {
                 continue;
 
             if (std::regex_match(text.begin(), text.end(), pragma)) {
-                if (number < source.lineCount() && !blank_after(number))
+                if (number < source.line_count() && !blank_after(number))
                     findings.push_back({ source.path(), number + 1, 1, Severity::Error, "BL-PRAGMA-GAP", "Insert a blank line after #pragma once." });
 
                 return;

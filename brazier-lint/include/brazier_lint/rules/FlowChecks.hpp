@@ -22,7 +22,6 @@
 #include "brazier_lint/rules/HeaderRule.hpp"
 #include "brazier_lint/rules/IncludeRule.hpp"
 #include "brazier_lint/rules/NamingRule.hpp"
-#include "brazier_lint/rules/FlowRule.hpp"
 
 namespace brazier_lint {
 

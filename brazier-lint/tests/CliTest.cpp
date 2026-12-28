@@ -6,46 +6,46 @@
  * LICENSE file in the root directory of this source tree.
  */
 
-#include <gtest/gtest.h>
-
-#include <fstream>
-#include <sstream>
-#include <string>
-
-#include "brazier_lint/cli/Cli.hpp"
-#include "brazier_lint/cli/Project.hpp"
-#include "brazier_lint/reporters/GitHubReporter.hpp"
-#include "brazier_lint/reporters/JsonReporter.hpp"
-#include "brazier_lint/reporters/MarkdownReporter.hpp"
+#include "CliTest.hpp"
 
 TEST(CliTest, UnlistedSourceDoesNotBorrowTargetFlags) {
     using namespace brazier_lint;
+
     const std::filesystem::path root(TEST_INPUT_DIR);
     const auto common = root.string();
+
     const auto vendor = (root / "includes/vendor").string();
     const auto other = (root / "includes/include").string();
+
     const CompilationDatabase db{
         { root / "One.cpp", { "-I", common, "-isystem", vendor, "-D", "ONE", "-include", "config.h", "-std=c++23" } },
         { root / "other/Probe.cpp", { "-I", common, "-I", other, "-U", "ONE", "--target=other", "-m32" } }
     };
+
     const auto probe = root / "Probe.cpp";
+
     const CompileFlags shared{ "-I", common };
     const CompileFlags expected{ "-I", common, "-isystem", vendor };
 
     EXPECT_EQ(file_flags(db, root / "One.cpp"), db.at(root / "One.cpp"));
     EXPECT_EQ(file_flags(db, probe, "int main();"), shared);
+
     EXPECT_EQ(file_flags(db, probe, "#include <Feature.hpp>"), expected);
     EXPECT_EQ(file_flags(db, probe, "#include <Feature.hpp>\n#include <Types.hpp>"), shared);
+
     EXPECT_TRUE(file_flags({}, probe).empty());
 }
 
 TEST(CliTest, AmbiguousIncludeDoesNotSelectPrivateDirectory) {
     using namespace brazier_lint;
     const std::filesystem::path root(TEST_INPUT_DIR);
+
     const auto first = (root / "includes/include").string();
     const auto second = (root / "includes/vendor").string();
+
     std::ofstream(root / "includes/include/Shared.hpp") << "#define FIRST 1\n";
     std::ofstream(root / "includes/vendor/Shared.hpp") << "#define SECOND 1\n";
+
     const CompilationDatabase db{
         { root / "One.cpp", { "-I", first, "-D", "FIRST" } },
         { root / "Two.cpp", { "-I", second, "-D", "SECOND" } }

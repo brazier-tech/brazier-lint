@@ -6,13 +6,7 @@
  * LICENSE file in the root directory of this source tree.
  */
 
-#include <gtest/gtest.h>
-
-#include <algorithm>
-#include <string>
-#include <utility>
-
-#include "brazier_lint/rules/FlowRule.hpp"
+#include "NamingTest.hpp"
 
 namespace {
 
@@ -65,7 +59,10 @@ namespace {
     TEST(NamingTest, PublicMethod) {
         EXPECT_TRUE(names("struct Server { static int get_port(); };").empty());
 
-        EXPECT_TRUE(names("class Server { public: template<class T> void run_task(T); int get_port(); }; int Server::get_port() { return 1; }").empty());
+        const auto valid = "class Server { public: template<class T> void run_task(T); int get_port(); }; int Server::get_port() { return 1; }";
+
+        EXPECT_TRUE(names(valid).empty());
+
         expect_one(names("class Server { public: template<class T> void runTask(T); };"), "BL-NAME-05");
         expect_one(names("struct Server { static int getPort(); };"), "BL-NAME-05");
     }

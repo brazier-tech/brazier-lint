@@ -156,11 +156,13 @@ namespace brazier_lint {
         const bool cpp = path.extension() == ".cpp";
 
         const auto root = project_root(path.parent_path());
+
         std::vector<CXFile> seen;
         bool own = false;
 
         Group last = Group::Own;
         std::string last_library;
+
         unsigned previous = 0;
 
         for (const auto directive : directives_) {
@@ -181,7 +183,7 @@ namespace brazier_lint {
             const auto bom = pos.line == 1 && source.bytes().starts_with("\xEF\xBB\xBF") ? 3u : 0u;
             const auto prefix = source.line(pos.line).substr(0, pos.column > bom ? pos.column - bom - 1 : 0);
 
-            const auto column = 1 + SourceContext::visualWidth(prefix);
+            const auto column = 1 + SourceContext::visual_width(prefix);
 
             const auto report = [&](std::string code, std::string message, Severity severity = Severity::Error) {
                 out.push_back({ source.path(), pos.line, column, severity, "BL-INCLUDE-" + code, message + " (" + name + ")" });
@@ -231,6 +233,7 @@ namespace brazier_lint {
 
             last = layout;
             last_library = library;
+
             previous = pos.line;
         }
 

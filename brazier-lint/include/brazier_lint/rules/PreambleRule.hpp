@@ -8,6 +8,9 @@
 
 #pragma once
 
+#include <array>
+#include <regex>
+
 #include "brazier_lint/core/Rule.hpp"
 
 namespace brazier_lint {

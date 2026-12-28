@@ -6,13 +6,7 @@
  * LICENSE file in the root directory of this source tree.
  */
 
-#include <gtest/gtest.h>
-
-#include <algorithm>
-#include <string>
-#include <utility>
-
-#include "brazier_lint/rules/FlowRule.hpp"
+#include "HeaderTest.hpp"
 
 namespace {
 

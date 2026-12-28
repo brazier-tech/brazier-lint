@@ -8,29 +8,11 @@
 
 #include "brazier_lint/cli/Cli.hpp"
 
-#include "brazier_lint/cli/Project.hpp"
-
-#include <algorithm>
-#include <fstream>
-#include <ostream>
-#include <set>
-#include <stdexcept>
-#include <string_view>
-#include <utility>
-
-#include "brazier_lint/core/Analyzer.hpp"
-#include "brazier_lint/core/Version.hpp"
-#include "brazier_lint/reporters/ConsoleReporter.hpp"
-#include "brazier_lint/reporters/GitHubReporter.hpp"
-#include "brazier_lint/reporters/JsonReporter.hpp"
-#include "brazier_lint/reporters/MarkdownReporter.hpp"
-
 namespace brazier_lint {
 
     namespace fs = std::filesystem;
 
-    static constexpr std::string_view USAGE =
-        "Usage: brazier-lint (--file PATH | --files PATH... | --all [ROOT] | --files-from LIST)\n"
+    static constexpr std::string_view USAGE = "Usage: brazier-lint (--file PATH | --files PATH... | --all [ROOT] | --files-from LIST)\n"
         "                    [-p BUILD_DIR] [--format console|github|json] [--output FILE] [--summary FILE] [-- CLANG_FLAGS...]\n";
 
     struct Options {
@@ -182,7 +164,9 @@ namespace brazier_lint {
 
             const auto matches = [&](const fs::path& input) { return same_file(dest, input); };
 
-            if (matches(options.list) || matches(options.directory / "compile_commands.json") || std::any_of(options.files.begin(), options.files.end(), matches))
+            const bool input_file = matches(options.list) || matches(options.directory / "compile_commands.json");
+
+            if (input_file || std::any_of(options.files.begin(), options.files.end(), matches))
                 throw std::invalid_argument("Refusing to overwrite an input: " + report_path(dest));
         }
     }

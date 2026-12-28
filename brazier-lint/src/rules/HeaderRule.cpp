@@ -8,8 +8,6 @@
 
 #include "brazier_lint/rules/HeaderRule.hpp"
 
-#include <algorithm>
-
 namespace brazier_lint {
 
     namespace {
@@ -87,7 +85,7 @@ namespace brazier_lint {
 
         clang_getExpansionLocation(location, nullptr, &pos.line, &pos.column, &pos.offset);
 
-        if (!pos.line || pos.line > source.lineCount())
+        if (!pos.line || pos.line > source.line_count())
             return;
 
         const auto first = std::lower_bound(tokens.begin(), tokens.end(), start_offset(node), [](const Token& token, unsigned offset) {
@@ -110,7 +108,7 @@ namespace brazier_lint {
         const auto line = source.line(pos.line);
         const auto bom = pos.line == 1 && source.bytes().starts_with("\xEF\xBB\xBF") ? 3u : 0u;
 
-        const auto column = 1 + SourceContext::visualWidth(line.substr(0, pos.column > bom ? pos.column - bom - 1 : 0));
+        const auto column = 1 + SourceContext::visual_width(line.substr(0, pos.column > bom ? pos.column - bom - 1 : 0));
         std::string message = "Consider moving the definition from .hpp to .cpp.";
 
         if (explicit_inline)

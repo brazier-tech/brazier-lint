@@ -34,7 +34,7 @@ file(GLOB_RECURSE PROJECT_SOURCES CONFIGURE_DEPENDS "src/*.cpp")
 
 add_library(brazier_lint_core STATIC ${PROJECT_SOURCES})
 
-target_link_libraries(brazier_lint_core PRIVATE Clang::C)
+target_link_libraries(brazier_lint_core PUBLIC Clang::C)
 if(WIN32)
     add_dependencies(brazier_lint_core clang_runtime)
 endif()

@@ -11,6 +11,7 @@
 #include <filesystem>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace brazier_lint {
@@ -55,7 +56,7 @@ namespace brazier_lint {
          *
          * @return Number of indexed lines.
          */
-        [[nodiscard]] std::size_t lineCount() const noexcept;
+        [[nodiscard]] std::size_t line_count() const noexcept;
 
         /**
          * @brief Retrieves a line without its LF or CRLF terminator.
@@ -72,7 +73,7 @@ namespace brazier_lint {
          * @param text Single-line text.
          * @return Number of columns occupied by the prefix.
          */
-        [[nodiscard]] static std::size_t visualWidth(std::string_view text) noexcept;
+        [[nodiscard]] static std::size_t visual_width(std::string_view text) noexcept;
     };
 
 }

@@ -8,8 +8,6 @@
 
 #include "brazier_lint/reporters/ConsoleReporter.hpp"
 
-#include <ostream>
-
 namespace brazier_lint {
 
     void ConsoleReporter::write(const Report& report, std::ostream& output) const {

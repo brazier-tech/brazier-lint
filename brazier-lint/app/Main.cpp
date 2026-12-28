@@ -6,9 +6,7 @@
  * LICENSE file in the root directory of this source tree.
  */
 
-#include "brazier_lint/cli/Cli.hpp"
-
-#include <iostream>
+#include "Main.hpp"
 
 int main(int argc, char* argv[]) {
     setlocale(LC_ALL, ".ACP");

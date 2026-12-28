@@ -6,13 +6,7 @@
  * LICENSE file in the root directory of this source tree.
  */
 
-#include <gtest/gtest.h>
-
-#include <algorithm>
-#include <string>
-#include <utility>
-
-#include "brazier_lint/rules/FlowRule.hpp"
+#include "FormattingTest.hpp"
 
 namespace {
 
@@ -221,9 +215,9 @@ namespace {
         const std::string value(150 - 4 - prefix.size() - suffix.size() - 1, 'a');
         const auto check = [&](std::string s) { return format("void f() {\n\t" + prefix + s + suffix + "\n}"); };
 
-        clean(check(value + "я"));
+        clean(check(value + "СЏ"));
 
-        EXPECT_EQ(hits(check(value + "яя"), "BL-LAMBDA"), 1);
+        EXPECT_EQ(hits(check(value + "СЏСЏ"), "BL-LAMBDA"), 1);
     }
 
     TEST(FormattingTest, TemplateCommasDoNotChangeTheAnchor) {
@@ -304,6 +298,7 @@ void test() {
 
         EXPECT_EQ(hits(group, "BL-ASSIGN-ALIGN"), 0);
         EXPECT_EQ(hits(format("int a = 1;\n\nint name = 2;"), "BL-ASSIGN-ALIGN"), 0);
+
         EXPECT_EQ(hits(format("int n=1;"), "BL-OPERATOR"), 2);
     }
 
@@ -312,6 +307,7 @@ void test() {
 
         EXPECT_EQ(hits(mixed, "BL-ASSIGN-ALIGN"), 1);
         EXPECT_EQ(hits(mixed, "BL-OPERATOR"), 0);
+
         EXPECT_EQ(hits(format("int a = 1;\nint name = 2;\nint b    = 3;"), "BL-ASSIGN-ALIGN"), 1);
         EXPECT_EQ(hits(format("int a    = 1;\nint name = 2;\n\nint b = 3;"), "BL-ASSIGN-ALIGN"), 0);
 
@@ -324,8 +320,10 @@ void test() {
     TEST(FormattingTest, PaddingRequiresAlignment) {
         EXPECT_EQ(hits(format("int a     = 1;"), "BL-OPERATOR"), 1);
         EXPECT_EQ(hits(format("int a    = 1;\n\nint name = 2;"), "BL-OPERATOR"), 1);
+
         EXPECT_EQ(hits(format("int name = 2;\nint a    = 1;"), "BL-OPERATOR"), 0);
         EXPECT_EQ(hits(format("int a     = 1;\nint name  = 2;"), "BL-OPERATOR"), 2);
+
         EXPECT_EQ(hits(format("int a = 1;\nint name = 2;"), "BL-OPERATOR"), 0);
     }
 
@@ -338,20 +336,24 @@ void test() {
 
         EXPECT_EQ(hits(aligned, "BL-CHAIN-LENGTH"), 0);
         EXPECT_EQ(hits(aligned, "BL-ALIGN"), 0);
+
         EXPECT_EQ(hits(aligned, "BL-ROUTE-LINE"), 0);
         EXPECT_EQ(hits(format(head + " << CORS(2);\n}"), "BL-ROUTE-LINE"), 1);
+
         EXPECT_EQ(hits(format(head + "\n           << CORS(2);\n}"), "BL-ALIGN"), 1);
     }
 
     TEST(FormattingTest, ChainLengthBoundary) {
         const std::string head = "struct Stream { Stream& operator<<(const char*); };\nvoid run(Stream& out) {\n";
         const std::string line = "    out << \"\" << \"\";";
+
         const auto sample = [&](int width) {
             return format(head + "    out << \"" + std::string(width - line.size(), 'a') + "\"\n        << \"\";\n}");
         };
 
         EXPECT_EQ(hits(sample(150), "BL-CHAIN-LENGTH"), 1);
         EXPECT_EQ(hits(sample(151), "BL-CHAIN-LENGTH"), 0);
+
         EXPECT_EQ(hits(sample(151), "BL-ALIGN"), 0);
         EXPECT_EQ(hits(format("int run(int n) {\n    return n >> 1\n             >> 2;\n}"), "BL-CHAIN-LENGTH"), 1);
     }

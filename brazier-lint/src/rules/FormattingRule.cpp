@@ -8,11 +8,6 @@
 
 #include "brazier_lint/rules/FormattingRule.hpp"
 
-#include <algorithm>
-#include <set>
-#include <map>
-#include <utility>
-
 namespace brazier_lint {
 
     namespace {
@@ -117,13 +112,13 @@ namespace brazier_lint {
                 const auto p = tokens_[i].pos;
                 const auto bom = p.line == 1 && source_.bytes().starts_with("\xEF\xBB\xBF") ? 3u : 0u;
 
-                return 1 + SourceContext::visualWidth(source_.line(p.line).substr(0, p.column - 1 - bom));
+                return 1 + SourceContext::visual_width(source_.line(p.line).substr(0, p.column - 1 - bom));
             }
 
             Index indent(Index i) const {
                 const auto text = source_.line(line(i));
 
-                return SourceContext::visualWidth(text.substr(0, text.find_first_not_of(" \t")));
+                return SourceContext::visual_width(text.substr(0, text.find_first_not_of(" \t")));
             }
 
             bool leading(Index i) const {
@@ -299,11 +294,13 @@ namespace brazier_lint {
 
                     if (one_of(word(op), { "<<", ">>" })) {
                         auto& chain = chains_[begin];
+
                         chain.ops.insert(op);
                         chain.end = std::max(chain.end, end);
 
                         const auto type = clang_getCanonicalType(clang_getCursorType(args.front()));
                         const auto spelling = clang_getTypeSpelling(type);
+
                         const auto* name = clang_getCString(spelling);
 
                         if (name && Text(name) == "brazier::Router")
@@ -470,6 +467,7 @@ namespace brazier_lint {
                 for (const auto& [begin, chain] : chains_) {
                     const auto first = *chain.ops.begin();
                     auto previous = first;
+
                     bool wrapped = false;
 
                     for (const auto op : chain.ops) {
@@ -490,8 +488,9 @@ namespace brazier_lint {
                         previous = op;
                     }
 
-                    if (!chain.router && (wrapped || line(first) != end_line(first - 1))
-                        && folded_width(begin, chain.end, NONE, NONE) <= 150)
+                    const bool split = wrapped || line(first) != end_line(first - 1);
+
+                    if (!chain.router && split && folded_width(begin, chain.end, NONE, NONE) <= 150)
                         error(first, "BL-CHAIN-LENGTH", "This operator chain fits on one line (150 columns or fewer).");
                 }
             }
@@ -504,7 +503,7 @@ namespace brazier_lint {
                     bool padded = false;
                     Index mismatch = NONE;
 
-                    for (const auto op : group) {
+                    for (const auto op : group)
                         if (gap(op) == " ") {
                             if (column(op) != target && mismatch == NONE)
                                 mismatch = op;
@@ -513,11 +512,12 @@ namespace brazier_lint {
                             aligned_assignments_.insert(op);
                             padded = true;
                         }
-                    }
 
-                    if (padded && mismatch != NONE)
-                        findings_.push_back({ source_.path(), line(mismatch), column(mismatch), Severity::Warning, "BL-ASSIGN-ALIGN",
-                                              "Use consistent alignment or a single space before each assignment operator." });
+                    if (padded && mismatch != NONE) {
+                        constexpr auto MESSAGE = "Use consistent alignment or a single space before each assignment operator.";
+
+                        findings_.push_back({ source_.path(), line(mismatch), column(mismatch), Severity::Warning, "BL-ASSIGN-ALIGN", MESSAGE });
+                    }
 
                     group.clear();
                     target = 0;
@@ -555,7 +555,7 @@ namespace brazier_lint {
                         finish();
 
                     group.push_back(i);
-                    target = std::max(target, column(i - 1) + SourceContext::visualWidth(word(i - 1)) + 1);
+                    target = std::max(target, column(i - 1) + SourceContext::visual_width(word(i - 1)) + 1);
                 }
 
                 finish();
@@ -726,7 +726,7 @@ namespace brazier_lint {
                             ++width;
                     }
 
-                    width += SourceContext::visualWidth(word(i));
+                    width += SourceContext::visual_width(word(i));
                 }
 
                 return width;
@@ -808,6 +808,7 @@ namespace brazier_lint {
 
                 check_chains();
                 assignment_groups();
+
                 syntax();
 
                 for (const auto& [compound, lambda] : bodies_)

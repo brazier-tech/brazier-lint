@@ -6,7 +6,7 @@
  * LICENSE file in the root directory of this source tree.
  */
 
-#include "brazier_lint/rules/FlowChecks.hpp"
+#include "brazier_lint/rules/FlowRule.hpp"
 
 namespace brazier_lint {
 
@@ -82,13 +82,13 @@ namespace brazier_lint {
             std::set<unsigned> comment_lines_;
 
             std::size_t column(Position pos) const {
-                if (!pos.line || pos.line > source_.lineCount())
+                if (!pos.line || pos.line > source_.line_count())
                     return 1;
 
                 auto line = source_.line(pos.line);
                 const auto bom = pos.line == 1 && source_.bytes().starts_with("\xEF\xBB\xBF") ? 3u : 0u;
 
-                return 1 + SourceContext::visualWidth(line.substr(0, pos.column > bom ? pos.column - bom - 1 : 0));
+                return 1 + SourceContext::visual_width(line.substr(0, pos.column > bom ? pos.column - bom - 1 : 0));
             }
 
             void emit(Position pos, std::string code, std::string message, Severity severity = Severity::Error) {
@@ -96,7 +96,7 @@ namespace brazier_lint {
             }
 
             bool blank(unsigned line) const {
-                return line && line <= source_.lineCount() && !comment_lines_.contains(line)
+                return line && line <= source_.line_count() && !comment_lines_.contains(line)
                        && source_.line(line).find_first_not_of(" \t") == std::string_view::npos;
             }
 
@@ -165,8 +165,9 @@ namespace brazier_lint {
                     const auto callee = clang_getCursorReferenced(expression);
                     const auto symbol = value(clang_getCursorSpelling(callee));
 
-                    if (symbol.starts_with("operator") && symbol != "operator()" && symbol.size() > 8 && name != "co_await"
-                        && !std::isalnum(static_cast<unsigned char>(symbol[8])) && symbol[8] != '_') {
+                    const bool op = symbol.starts_with("operator") && symbol != "operator()" && symbol.size() > 8 && name != "co_await";
+
+                    if (op && !std::isalnum(static_cast<unsigned char>(symbol[8])) && symbol[8] != '_') {
                         const auto explicit_call = std::any_of(tokens_.begin() + begin, tokens_.begin() + end, [](const Token& t) {
                             return t.text == "operator";
                         });
@@ -257,7 +258,9 @@ namespace brazier_lint {
                     emit(items[begin].first, "BL-LOG-GROUP", "Separate Logger::log calls with blank lines.", Severity::Warning);
                 }
                 else if (size >= 3) {
-                    emit(items[begin].first, "BL-GROUP", "Consecutive statements: " + std::to_string(size) + ". Consider separating logical groups.", Severity::Warning);
+                    const auto message = "Consecutive statements: " + std::to_string(size) + ". Consider separating logical groups.";
+
+                    emit(items[begin].first, "BL-GROUP", message, Severity::Warning);
                 }
             }
 
@@ -339,8 +342,11 @@ namespace brazier_lint {
                         if (seen) {
                             const bool gap = separated(previous, label.line);
 
+                            constexpr auto TOGETHER = "Keep consecutive empty case labels together.";
+                            constexpr auto SEPARATE = "Separate switch arms with a blank line.";
+
                             if (gap == items.empty())
-                                emit(label, "BL-CASE-GAP", gap ? "Keep consecutive empty case labels together." : "Separate switch arms with a blank line.");
+                                emit(label, "BL-CASE-GAP", gap ? TOGETHER : SEPARATE);
                         }
 
                         sequence(std::move(items));
@@ -463,8 +469,12 @@ namespace brazier_lint {
                 const bool is_if = node.kind == CXCursor_IfStmt;
                 const auto header_end = tokens_[close].pos.line;
 
-                if (first.line != header_end && (is_if || node.kind == CXCursor_WhileStmt))
-                    emit(first, "BL-CONDITION", is_if ? "Extract the condition into a const bool." : "Keep the loop condition on one line and reevaluate it each iteration.", Severity::Warning);
+                if (first.line != header_end && (is_if || node.kind == CXCursor_WhileStmt)) {
+                    constexpr auto LOOP_MESSAGE = "Keep the loop condition on one line and reevaluate it each iteration.";
+                    const auto message = is_if ? "Extract the condition into a const bool." : LOOP_MESSAGE;
+
+                    emit(first, "BL-CONDITION", message, Severity::Warning);
+                }
 
                 auto first_body = std::find_if(nodes.begin(), nodes.end(), [&](Cursor child) {
                     return start(child).offset > tokens_[close].pos.offset;
@@ -596,6 +606,7 @@ namespace brazier_lint {
                         const auto prefix = spelling.substr(0, 3);
                         const bool malformed = prefix != "/**" && prefix != "/*!" && spelling.starts_with("/*")
                                                && (spelling.find("@brief") != spelling.npos || spelling.find("\\brief") != spelling.npos);
+
                         const bool doc = malformed || prefix == "/**" || prefix == "///" || prefix == "/*!" || prefix == "//!";
 
                         if (!license && doc && source_.path().extension() == ".hpp")

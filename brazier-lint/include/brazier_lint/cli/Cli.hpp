@@ -8,8 +8,23 @@
 
 #pragma once
 
+#include <algorithm>
+#include <fstream>
 #include <iosfwd>
+#include <ostream>
+#include <set>
 #include <span>
+#include <stdexcept>
+#include <string_view>
+#include <utility>
+
+#include "brazier_lint/cli/Project.hpp"
+#include "brazier_lint/core/Analyzer.hpp"
+#include "brazier_lint/core/Version.hpp"
+#include "brazier_lint/reporters/ConsoleReporter.hpp"
+#include "brazier_lint/reporters/GitHubReporter.hpp"
+#include "brazier_lint/reporters/JsonReporter.hpp"
+#include "brazier_lint/reporters/MarkdownReporter.hpp"
 
 namespace brazier_lint {
 

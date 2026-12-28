@@ -8,8 +8,6 @@
 
 #include "brazier_lint/core/SourceContext.hpp"
 
-#include <utility>
-
 namespace brazier_lint {
 
     SourceContext::SourceContext(std::filesystem::path path, std::string bytes) : path_(std::move(path)), bytes_(std::move(bytes)) {
@@ -35,7 +33,7 @@ namespace brazier_lint {
         return bytes_;
     }
 
-    std::size_t SourceContext::lineCount() const noexcept {
+    std::size_t SourceContext::line_count() const noexcept {
         return starts_.size();
     }
 
@@ -55,7 +53,7 @@ namespace brazier_lint {
         return text;
     }
 
-    std::size_t SourceContext::visualWidth(std::string_view text) noexcept {
+    std::size_t SourceContext::visual_width(std::string_view text) noexcept {
         std::size_t width = 0;
 
         for (const unsigned char byte : text)

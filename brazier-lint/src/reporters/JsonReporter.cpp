@@ -8,17 +8,13 @@
 
 #include "brazier_lint/reporters/JsonReporter.hpp"
 
-#include <ostream>
-
-#include "brazier_lint/core/Version.hpp"
-
 namespace brazier_lint {
 
     static std::string quote(std::string_view text) {
         constexpr std::string_view HEX = "0123456789abcdef";
         std::string result = "\"";
 
-        for (const unsigned char ch : text) {
+        for (const unsigned char ch : text)
             if (ch < 32) {
                 result += "\\u00";
                 result += HEX[ch >> 4];
@@ -31,7 +27,6 @@ namespace brazier_lint {
 
                 result += static_cast<char>(ch);
             }
-        }
 
         return result + '"';
     }

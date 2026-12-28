@@ -8,9 +8,6 @@
 
 #include "brazier_lint/rules/NamingRule.hpp"
 
-#include <algorithm>
-#include <string_view>
-
 namespace brazier_lint {
 
     namespace {
@@ -287,7 +284,6 @@ namespace brazier_lint {
                 case Style::Pascal:
                     return "PascalCase";
 
-
                 case Style::Field:
                     return "snake_case_";
 
@@ -319,7 +315,7 @@ namespace brazier_lint {
 
         const auto name = spelling(node);
 
-        if (name.empty() || !line || line > source_.lineCount() || offset >= source_.bytes().size())
+        if (name.empty() || !line || line > source_.line_count() || offset >= source_.bytes().size())
             return;
 
         if (!source_.bytes().substr(offset).starts_with(name))
@@ -358,7 +354,7 @@ namespace brazier_lint {
         const auto prefix = source_.bytes().substr(0, offset);
         const auto bom = line == 1 && prefix.starts_with("\xEF\xBB\xBF") ? 3u : 0u;
 
-        const auto column = 1 + SourceContext::visualWidth(prefix.substr(prefix.rfind('\n') + 1 + bom));
+        const auto column = 1 + SourceContext::visual_width(prefix.substr(prefix.rfind('\n') + 1 + bom));
 
         const auto code = std::string(number < 10 ? "BL-NAME-0" : "BL-NAME-") + std::to_string(number);
         const auto message = "'" + name + "' must use " + expected(style) + ".";

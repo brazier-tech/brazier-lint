@@ -8,15 +8,6 @@
 
 #include "brazier_lint/cli/Project.hpp"
 
-#include <algorithm>
-#include <memory>
-#include <regex>
-#include <set>
-#include <stdexcept>
-#include <string_view>
-
-#include <clang-c/CXCompilationDatabase.h>
-
 namespace brazier_lint {
 
     namespace fs = std::filesystem;
@@ -211,11 +202,11 @@ namespace brazier_lint {
 
         for (std::size_t i = 0; i + 1 < flags.size(); ++i) {
             const auto& option = flags[i];
+            const bool sysroot_or_resource = option == "--sysroot" || option == "-resource-dir";
 
             if (option == "-I" || option == "-isystem" || option == "-iquote")
                 result.emplace_back(option, flags[++i]);
-            else if (option == "-D" || option == "-U" || option == "-include" || option == "-isysroot"
-                     || option == "--sysroot" || option == "-resource-dir")
+            else if (option == "-D" || option == "-U" || option == "-include" || option == "-isysroot" || sysroot_or_resource)
                 ++i;
         }
 
@@ -224,6 +215,7 @@ namespace brazier_lint {
 
     static CompileFlags source_includes(const CompilationDatabase& database, const fs::path& path, std::string_view bytes) {
         using SearchPath = std::vector<IncludeDir>;
+
         std::map<SearchPath, std::pair<bool, int>> candidates;
         std::set<IncludeDir> available;
 
@@ -233,6 +225,7 @@ namespace brazier_lint {
 
             const auto dirs = include_dirs(flags);
             const auto relative = source.parent_path().lexically_relative(path.parent_path());
+
             const int distance = static_cast<int>(std::distance(relative.begin(), relative.end()));
             const auto rank = std::pair{ source.stem() == path.stem(), -distance };
 
@@ -253,6 +246,7 @@ namespace brazier_lint {
         for (std::regex_iterator<std::string_view::const_iterator> it(bytes.begin(), bytes.end(), directive), end; it != end; ++it) {
             const bool quoted = (*it)[2].matched;
             const fs::path name = (*it)[quoted ? 2 : 1].str();
+
             std::error_code ec;
 
             if (name.has_root_path() || (quoted && fs::is_regular_file(path.parent_path() / name, ec)))
@@ -266,6 +260,7 @@ namespace brazier_lint {
 
                 if (match) {
                     match = nullptr;
+
                     break;
                 }
 
@@ -276,9 +271,7 @@ namespace brazier_lint {
                 required.insert(*match);
         }
 
-        const auto contains = [](const SearchPath& dirs, const IncludeDir& dir) {
-            return std::find(dirs.begin(), dirs.end(), dir) != dirs.end();
-        };
+        const auto contains = [](const SearchPath& dirs, const IncludeDir& dir) { return std::find(dirs.begin(), dirs.end(), dir) != dirs.end(); };
 
         const SearchPath* best = nullptr;
         std::pair<bool, int> score;
@@ -301,9 +294,7 @@ namespace brazier_lint {
         CompileFlags result;
 
         for (const auto& dir : *best) {
-            const bool common = std::all_of(candidates.begin(), candidates.end(), [&](const auto& entry) {
-                return contains(entry.first, dir);
-            });
+            const bool common = std::all_of(candidates.begin(), candidates.end(), [&](const auto& entry) { return contains(entry.first, dir); });
 
             if (common || required.contains(dir)) {
                 result.push_back(dir.first);

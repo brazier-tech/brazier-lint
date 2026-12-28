@@ -8,7 +8,10 @@
 
 #pragma once
 
+#include <ostream>
+
 #include "Reporter.hpp"
+#include "brazier_lint/core/Version.hpp"
 
 namespace brazier_lint {
 

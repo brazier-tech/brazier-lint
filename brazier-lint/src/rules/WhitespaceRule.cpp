@@ -14,9 +14,9 @@ namespace brazier_lint {
         constexpr std::size_t LINE_LIMIT = 150;
         std::size_t blank_count = 0;
 
-        for (std::size_t number = 1; number <= source.lineCount(); ++number) {
+        for (std::size_t number = 1; number <= source.line_count(); ++number) {
             const auto text = source.line(number);
-            const auto width = SourceContext::visualWidth(text);
+            const auto width = SourceContext::visual_width(text);
 
             if (width > LINE_LIMIT) {
                 const auto message = "Line length is " + std::to_string(width) + " columns. The recommended limit is 150.";
@@ -28,7 +28,7 @@ namespace brazier_lint {
             const auto length = last == std::string_view::npos ? 0 : last + 1;
 
             if (length < text.size()) {
-                const auto column = SourceContext::visualWidth(text.substr(0, length)) + 1;
+                const auto column = SourceContext::visual_width(text.substr(0, length)) + 1;
 
                 findings.push_back({ source.path(), number, column, Severity::Error, "BL-TRAILING", "Remove trailing spaces and tabs." });
             }
@@ -40,8 +40,8 @@ namespace brazier_lint {
         }
 
         if (!source.bytes().ends_with('\n') || blank_count > 0) {
-            const auto number = source.lineCount() == 0 ? 1 : source.lineCount();
-            const auto column = source.lineCount() == 0 ? 1 : SourceContext::visualWidth(source.line(number)) + 1;
+            const auto number = source.line_count() == 0 ? 1 : source.line_count();
+            const auto column = source.line_count() == 0 ? 1 : SourceContext::visual_width(source.line(number)) + 1;
 
             findings.push_back({ source.path(), number, column, Severity::Error, "BL-EOF", "End the file with a single LF or CRLF." });
         }

@@ -8,8 +8,15 @@
 
 #pragma once
 
+#include <clang-c/CXCompilationDatabase.h>
+
+#include <algorithm>
 #include <filesystem>
 #include <map>
+#include <memory>
+#include <regex>
+#include <set>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <vector>

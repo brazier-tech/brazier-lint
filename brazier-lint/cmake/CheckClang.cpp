@@ -6,9 +6,7 @@
  * LICENSE file in the root directory of this source tree.
  */
 
-#include <clang-c/Index.h>
-
-#include <cstdio>
+#include "CheckClang.hpp"
 
 int main() {
     const auto version = clang_getClangVersion();

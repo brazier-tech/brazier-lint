@@ -9,6 +9,7 @@
 #pragma once
 
 #include "brazier_lint/core/Rule.hpp"
+#include "brazier_lint/rules/FlowChecks.hpp"
 
 namespace brazier_lint {
 

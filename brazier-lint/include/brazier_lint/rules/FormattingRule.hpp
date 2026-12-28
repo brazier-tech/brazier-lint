@@ -10,6 +10,11 @@
 
 #include <clang-c/Index.h>
 
+#include <algorithm>
+#include <map>
+#include <set>
+#include <utility>
+
 #include "brazier_lint/core/Rule.hpp"
 
 namespace brazier_lint {

@@ -6,12 +6,7 @@
  * LICENSE file in the root directory of this source tree.
  */
 
-#include <gtest/gtest.h>
-
-#include <algorithm>
-#include <string>
-
-#include "brazier_lint/rules/FlowRule.hpp"
+#include "FlowTest.hpp"
 
 namespace {
 
@@ -155,8 +150,10 @@ void test(bool ready, int state) {
     TEST(FlowTest, ChecksIfElseChainIncludingFinalElseIf) {
         EXPECT_EQ(count(analyze("    if (ready) {\n        call();\n    }"), "BL-BRACES"), 1);
         EXPECT_TRUE(analyze("    if (ready)\n        call();").empty());
+
         EXPECT_EQ(count(analyze("    if (ready) {\n        call();\n        call();\n    }"), "BL-BRACES"), 0);
         EXPECT_TRUE(analyze("    if (ready)\n        call();\n    else if (state)\n        call();\n    else\n        call();").empty());
+
         EXPECT_TRUE(analyze("    if (ready) {\n        call();\n    }\n    else if (state) {\n        call();\n    }").empty());
         EXPECT_TRUE(analyze("    if (ready) {\n        if (state)\n            call();\n    }\n    else\n        call();").empty());
 

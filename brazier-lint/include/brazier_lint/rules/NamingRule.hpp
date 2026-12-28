@@ -10,7 +10,9 @@
 
 #include <clang-c/Index.h>
 
+#include <algorithm>
 #include <set>
+#include <string_view>
 
 #include "brazier_lint/core/Rule.hpp"
 

@@ -49,7 +49,7 @@ namespace brazier_lint {
         }
 
         bool blank(const SourceContext& source, unsigned line) {
-            return line && line <= source.lineCount() && source.line(line).find_first_not_of(" \t") == std::string_view::npos;
+            return line && line <= source.line_count() && source.line(line).find_first_not_of(" \t") == std::string_view::npos;
         }
 
         int priority(CX_CXXAccessSpecifier access) {
@@ -77,7 +77,7 @@ namespace brazier_lint {
                 const auto bom = pos.line == 1 && source.bytes().starts_with("\xEF\xBB\xBF") ? 3u : 0u;
                 const auto prefix = source.line(pos.line).substr(0, pos.column > bom ? pos.column - bom - 1 : 0);
 
-                const auto column = 1 + SourceContext::visualWidth(prefix);
+                const auto column = 1 + SourceContext::visual_width(prefix);
 
                 findings.push_back({ source.path(), pos.line, column, severity, "BL-CLASS-" + code, std::move(message) });
             }
@@ -160,7 +160,7 @@ namespace brazier_lint {
             const auto range = clang_getCursorExtent(child);
             const auto start = locate(clang_getRangeStart(range));
 
-            if (!start.line || start.line > source.lineCount())
+            if (!start.line || start.line > source.line_count())
                 continue;
 
             const auto end = locate(clang_getRangeEnd(range)).line;

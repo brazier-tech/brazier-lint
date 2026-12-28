@@ -8,9 +8,16 @@
 
 #pragma once
 
+#include <algorithm>
 #include <memory>
+#include <stdexcept>
+#include <tuple>
+#include <utility>
 
 #include "Rule.hpp"
+#include "brazier_lint/rules/FlowRule.hpp"
+#include "brazier_lint/rules/PreambleRule.hpp"
+#include "brazier_lint/rules/WhitespaceRule.hpp"
 
 namespace brazier_lint {
 
@@ -37,7 +44,7 @@ namespace brazier_lint {
          * @param rule Owned rule instance.
          * @throws std::invalid_argument If the pointer is null.
          */
-        void addRule(std::unique_ptr<Rule> rule);
+        void add_rule(std::unique_ptr<Rule> rule);
 
         /**
          * @brief Runs the checks on the complete source snapshot.

@@ -8,27 +8,18 @@
 
 #include "brazier_lint/core/Analyzer.hpp"
 
-#include <algorithm>
-#include <stdexcept>
-#include <tuple>
-#include <utility>
-
-#include "brazier_lint/rules/FlowRule.hpp"
-#include "brazier_lint/rules/PreambleRule.hpp"
-#include "brazier_lint/rules/WhitespaceRule.hpp"
-
 namespace brazier_lint {
 
     Analyzer::Analyzer() : Analyzer(std::vector<std::string>{}) {}
 
     Analyzer::Analyzer(std::vector<std::string> flags) {
-        addRule(std::make_unique<FlowRule>(std::move(flags)));
+        add_rule(std::make_unique<FlowRule>(std::move(flags)));
 
-        addRule(std::make_unique<WhitespaceRule>());
-        addRule(std::make_unique<PreambleRule>());
+        add_rule(std::make_unique<WhitespaceRule>());
+        add_rule(std::make_unique<PreambleRule>());
     }
 
-    void Analyzer::addRule(std::unique_ptr<Rule> rule) {
+    void Analyzer::add_rule(std::unique_ptr<Rule> rule) {
         if (!rule)
             throw std::invalid_argument("A rule cannot be null");
 

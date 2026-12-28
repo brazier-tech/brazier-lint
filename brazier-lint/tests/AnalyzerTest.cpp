@@ -6,16 +6,7 @@
  * LICENSE file in the root directory of this source tree.
  */
 
-#include <gtest/gtest.h>
-
-#include <algorithm>
-#include <stdexcept>
-#include <string>
-#include <utility>
-
-#include "brazier_lint/core/Analyzer.hpp"
-#include "brazier_lint/rules/PreambleRule.hpp"
-#include "brazier_lint/rules/WhitespaceRule.hpp"
+#include "AnalyzerTest.hpp"
 
 namespace {
 
@@ -50,7 +41,7 @@ namespace {
         const SourceContext source("test.cpp", bytes);
 
         EXPECT_EQ(source.bytes(), bytes);
-        ASSERT_EQ(source.lineCount(), 3u);
+        ASSERT_EQ(source.line_count(), 3u);
 
         EXPECT_EQ(source.line(1), "one");
 
@@ -62,11 +53,11 @@ namespace {
     }
 
     TEST(SourceTest, ExpandsTabsAtFourColumnStops) {
-        EXPECT_EQ(SourceContext::visualWidth("\t"), 4u);
-        EXPECT_EQ(SourceContext::visualWidth("abc\t"), 4u);
+        EXPECT_EQ(SourceContext::visual_width("\t"), 4u);
+        EXPECT_EQ(SourceContext::visual_width("abc\t"), 4u);
 
-        EXPECT_EQ(SourceContext::visualWidth("abcd\t"), 8u);
-        EXPECT_EQ(SourceContext::visualWidth("ячейка\t"), 8u);
+        EXPECT_EQ(SourceContext::visual_width("abcd\t"), 8u);
+        EXPECT_EQ(SourceContext::visual_width("РЎРЏРЎвЂЎР ВµР в„–Р С”Р В°\t"), 8u);
     }
 
     TEST(AnalyzerTest, AcceptsExactly150Columns) {
@@ -87,7 +78,7 @@ namespace {
     }
 
     TEST(AnalyzerTest, ReportsFirstTrailingWhitespaceAtVisualColumn) {
-        const auto results = analyze(LICENSE + "\tЯ; \t\r\n");
+        const auto results = analyze(LICENSE + "\tР Р‡; \t\r\n");
 
         ASSERT_EQ(results.size(), 1u);
         EXPECT_EQ(results.front().column, 7u);
@@ -201,7 +192,7 @@ namespace {
     TEST(AnalyzerTest, RejectsNullRules) {
         Analyzer analyzer;
 
-        EXPECT_THROW(analyzer.addRule(nullptr), std::invalid_argument);
+        EXPECT_THROW(analyzer.add_rule(nullptr), std::invalid_argument);
     }
 
 }

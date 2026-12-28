@@ -8,9 +8,6 @@
 
 #include "brazier_lint/reporters/Reporter.hpp"
 
-#include <algorithm>
-#include <utility>
-
 namespace brazier_lint {
 
     void Report::add(const std::filesystem::path& path, Diagnostics findings) {
