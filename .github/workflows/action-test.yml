@@ -39,7 +39,7 @@ jobs:
 
     outputs:
       version: ${{ steps.detect.outputs.version }}
-      matrix: ${{ steps.detect.outputs.matrix }}
+      matrix: ${{ steps.verify.outputs.matrix }}
       has-files: ${{ steps.detect.outputs.has-files }}
       file-count: ${{ steps.detect.outputs.file-count }}
       commit-sha: ${{ steps.detect.outputs.commit-sha }}
@@ -60,8 +60,12 @@ jobs:
           source-directory: ${{ env.SOURCE_DIRECTORY }}
           changed-only: false
           default-platform: ${{ inputs.platform }}
+          linux-paths: 'src/platform/Linux/**'
+          windows-paths: 'src/platform/Windows/**'
+          macos-paths: 'src/platform/MacOS/**'
 
       - name: Verify detection results
+        id: verify
         shell: bash
         env:
           VERSION: ${{ steps.detect.outputs.version }}
@@ -101,14 +105,20 @@ jobs:
             exit 1
           fi
 
-          jq -e \
-            --arg platform "$PLATFORM" \
-            --argjson count "$FILE_COUNT" \
-            '.include | length == 1 and
-              .[0].platform == $platform and
-              .[0].fileCount == $count and
-              (.[0].inputArtifact | length > 0)' \
-            <<< "$MATRIX" > /dev/null
+          jq -e --argjson count "$FILE_COUNT" '
+            ([.include[].fileCount] | add) == $count and
+            ([.include[].platform] | sort) == ["linux-x64", "macos-arm64", "windows-x64"]
+          ' <<< "$MATRIX" > /dev/null
+
+          selected=$(jq -ce --arg platform "$PLATFORM" '
+            {include: [.include[] | select(.platform == $platform)]}
+            | select((.include | length) == 1 and
+                     .include[0].fileCount > 0 and
+                     (.include[0].inputArtifact | length) > 0)
+          ' <<< "$MATRIX")
+
+          echo "matrix=$selected" >> "$GITHUB_OUTPUT"
+          echo "Selected matrix: $selected"
 
           echo "Detection completed successfully."
 
@@ -256,39 +266,6 @@ jobs:
           changed-only: false
           fail-on-warnings: ${{ inputs.fail-on-warnings }}
       
-      - name: Debug Clang resource directory
-        if: always() && runner.os == 'Linux' && steps.analyze.outcome == 'failure'
-        shell: bash
-        run: |
-          set -euo pipefail
-
-          echo "BrazierLint executable: $BRAZIER_LINT_EXE"
-
-          INSTALL_DIR="$(dirname "$(dirname "$BRAZIER_LINT_EXE")")"
-
-          echo "Installation directory: $INSTALL_DIR"
-
-          echo "Available Clang resource directories:"
-          ls -la "$INSTALL_DIR/lib/clang"
-
-          echo "Searching for stddef.h:"
-          find "$INSTALL_DIR" -name stddef.h
-
-          RESOURCE_DIR="$INSTALL_DIR/lib/clang/23"
-
-          if [[ ! -f "$RESOURCE_DIR/include/stddef.h" ]]; then
-            echo "::error::Clang builtin headers are missing."
-            exit 1
-          fi
-
-          echo "Resource directory: $RESOURCE_DIR"
-
-          "$BRAZIER_LINT_EXE" \
-            --file brazier-lint/app/Main.cpp \
-            -p brazier-lint/out/build \
-            -- \
-            "-resource-dir=$RESOURCE_DIR"
-
       - name: Verify analysis results
         if: always() && steps.analyze.outcome != 'skipped'
         shell: pwsh

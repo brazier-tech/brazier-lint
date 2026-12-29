@@ -8,6 +8,7 @@
 
 #pragma once
 
+#include "brazier_lint/core/ClangResources.hpp"
 #include "brazier_lint/core/Rule.hpp"
 #include "brazier_lint/rules/FlowChecks.hpp"
 

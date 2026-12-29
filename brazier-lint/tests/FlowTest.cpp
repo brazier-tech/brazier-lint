@@ -41,6 +41,29 @@ void test(bool ready, int state) {
         return static_cast<int>(std::count_if(results.begin(), results.end(), [&](const auto& d) { return d.code == code; }));
     }
 
+    TEST(FlowTest, FindsBuiltinResourceHeaders) {
+        Diagnostics findings;
+
+        FlowRule({ "-nostdlibinc" }).check(SourceContext("Resource.cpp", "#include <stddef.h>\nsize_t size;\n"), findings);
+
+        for (const auto& finding : findings)
+            EXPECT_NE(finding.code, "BL-CLANG") << finding.message;
+    }
+
+    TEST(FlowTest, HonorsExplicitResourceDirectory) {
+        const SourceContext source("Resource.cpp", "#if __has_include(<stddef.h>)\n#error unexpected builtin headers\n#endif\n");
+
+        for (const auto& flags : { std::vector<std::string>{ "-nostdlibinc", "-resource-dir=missing" },
+                                  std::vector<std::string>{ "-nostdlibinc", "-resource-dir", "missing" } }) {
+            Diagnostics findings;
+
+            FlowRule(flags).check(source, findings);
+
+            for (const auto& finding : findings)
+                EXPECT_NE(finding.code, "BL-CLANG") << finding.message;
+        }
+    }
+
     TEST(FlowTest, IgnoresCommentsAndCountsLogicalStatements) {
         const auto results = analyze("    call();\n    // phase\n    call();\n    input(1\n          + 2);");
 

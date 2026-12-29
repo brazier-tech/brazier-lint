@@ -30,7 +30,20 @@ endif()
 
 include(cmake/CheckClang.cmake)
 
+if(WIN32)
+    set(BRAZIER_PLATFORM_DIR "Windows")
+elseif(APPLE)
+    set(BRAZIER_PLATFORM_DIR "MacOS")
+elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    set(BRAZIER_PLATFORM_DIR "Linux")
+else()
+    message(FATAL_ERROR "Unsupported platform: ${CMAKE_SYSTEM_NAME}")
+endif()
+
 file(GLOB_RECURSE PROJECT_SOURCES CONFIGURE_DEPENDS "src/*.cpp")
+list(FILTER PROJECT_SOURCES EXCLUDE REGEX "/src/platform/")
+file(GLOB_RECURSE BRAZIER_PLATFORM_SOURCES CONFIGURE_DEPENDS "src/platform/${BRAZIER_PLATFORM_DIR}/*.cpp")
+list(APPEND PROJECT_SOURCES ${BRAZIER_PLATFORM_SOURCES})
 
 add_library(brazier_lint_core STATIC ${PROJECT_SOURCES})
 

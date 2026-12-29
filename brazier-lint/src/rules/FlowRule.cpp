@@ -725,6 +725,13 @@ namespace brazier_lint {
 
         std::vector<const char*> args{ "-xc++", "-std=c++20" };
 
+        static const auto resource = resource_flag();
+
+        const auto explicit_resource = [](const auto& flag) { return flag == "-resource-dir" || flag.starts_with("-resource-dir="); };
+
+        if (!resource.empty() && std::none_of(flags_.begin(), flags_.end(), explicit_resource))
+            args.push_back(resource.c_str());
+
         for (const auto& flag : flags_)
             args.push_back(flag.c_str());
 

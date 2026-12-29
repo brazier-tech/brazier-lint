@@ -142,10 +142,12 @@ namespace brazier_lint {
             };
 
             for (const auto& [prefix, option] : OPTIONS) {
-                if (!arg.starts_with(prefix) || arg.starts_with("-include-pch"))
+                const bool split_resource = arg == "-resource-dir" && prefix == "-resource-dir=";
+
+                if ((!split_resource && !arg.starts_with(prefix)) || arg.starts_with("-include-pch"))
                     continue;
 
-                auto value = arg.substr(prefix.size());
+                auto value = split_resource ? std::string{} : arg.substr(prefix.size());
 
                 if (value.empty() && i + 1 < count)
                     value = take_string(clang_CompileCommand_getArg(command, ++i));
