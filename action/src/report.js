@@ -12,6 +12,7 @@ import {
 } from 'node:fs/promises';
 
 import { validateReport } from './analyzer.js';
+import { publishReview } from './review.js';
 
 const REPORT_MARKER = '<!-- brazier-lint-report -->';
 const INCOMPLETE_MARKER = '<!-- brazier-lint-incomplete -->';
@@ -776,6 +777,16 @@ export async function publishReport() {
             client,
             markdown
         });
+
+        if (!result.incomplete) {
+            await publishReview({
+                client,
+                diagnostics: result.diagnostics,
+                version,
+                commit,
+                escapeMarkdown
+            });
+        }
     } else {
         core.info(
             'Pull request comments are unavailable for this workflow run.'
