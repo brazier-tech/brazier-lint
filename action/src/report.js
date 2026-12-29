@@ -13,6 +13,7 @@ import {
 
 import { validateReport } from './analyzer.js';
 import { publishReview } from './review.js';
+import { createTracking } from './tracking.js';
 
 const REPORT_MARKER = '<!-- brazier-lint-report -->';
 const INCOMPLETE_MARKER = '<!-- brazier-lint-incomplete -->';
@@ -35,7 +36,7 @@ export function escapeMarkdown(value) {
         .replace(/</g, '&lt;')
         .replace(/>/g, '&gt;')
         .replace(/@/g, '&#64;')
-        .replace(/([\\\`*_{}\[\]()|~])/g, '\\$1');
+        .replace(/([\\`*_{}\[\]()|~])/g, '\\$1');
 }
 
 function plural(count, singular, pluralForm) {
@@ -362,6 +363,15 @@ async function collectReports({
         incomplete = true;
     }
 
+    if (merged.diagnostics.some(issue => issue.code === 'BL-CLANG')) {
+        incomplete = true;
+
+        core.warning(
+            'Clang could not fully analyze one or more source files. ' +
+            'Review tracking has been disabled for this run.'
+        );
+    }
+
     return {
         ...merged,
         incomplete
@@ -439,6 +449,30 @@ function getReportDescription({
         `${findings.join(' and ')}.`;
 }
 
+export function formatTrackingStats(stats) {
+    if (!stats) {
+        return '';
+    }
+
+    if (stats.new === 0 &&
+        stats.resolved === 0 &&
+        stats.remaining === 0) {
+        return '';
+    }
+
+    if (stats.new === 0 &&
+        stats.remaining === 0 &&
+        stats.resolved > 0) {
+        return `🟢 **${stats.resolved} resolved**`;
+    }
+
+    return [
+        `🆕 **${stats.new} new**`,
+        `🟢 **${stats.resolved} resolved**`,
+        `🟡 **${stats.remaining} remaining**`
+    ].join(' · ');
+}
+
 function encodeFilePath(file) {
     return file.split('/')
         .map(part =>
@@ -449,7 +483,7 @@ function encodeFilePath(file) {
         .join('/');
 }
 
-function formatDiagnostic(issue, commit) {
+function formatDiagnostic(issue, commit, tracking) {
     const filename = path.posix.basename(issue.file);
 
     const location = escapeMarkdown(
@@ -464,7 +498,15 @@ function formatDiagnostic(issue, commit) {
     const url =
         `${getRepositoryUrl()}/blob/${commit}/${encoded}#L${issue.line}`;
 
-    return `- **${code}** · [${location}](${url})  \n  ${message}`;
+    let status = '';
+
+    if (tracking?.enabled) {
+        status = tracking.isNew(issue)
+            ? ' · 🆕 New'
+            : ' · Remaining';
+    }
+
+    return `- **${code}** · [${location}](${url})${status}  \n  ${message}`;
 }
 
 function createDiagnosticSection({
@@ -472,7 +514,8 @@ function createDiagnosticSection({
     severity,
     icon,
     commit,
-    availableLength
+    availableLength,
+    tracking
 }) {
     const issues = diagnostics.filter(
         issue => issue.severity === severity
@@ -498,7 +541,11 @@ function createDiagnosticSection({
     let displayed = 0;
 
     for (const issue of issues) {
-        const entry = formatDiagnostic(issue, commit);
+        const entry = formatDiagnostic(
+            issue,
+            commit,
+            tracking
+        );
 
         if (length + entry.length + 256 > availableLength) {
             break;
@@ -533,7 +580,9 @@ export function buildReport({
     errors,
     warnings,
     diagnostics,
-    incomplete
+    incomplete,
+    tracking = null,
+    includeState = false
 }) {
     const title = getReportTitle({
         incomplete,
@@ -557,13 +606,16 @@ export function buildReport({
         `Commit [\`${commit.slice(0, 7)}\`](${commitUrl}) · ` +
         `[View workflow run](${getWorkflowUrl()})`;
 
-    const body = [
-        REPORT_MARKER,
-        ''
-    ];
+    const body = [];
 
-    if (incomplete) {
-        body.push(INCOMPLETE_MARKER, '');
+    if (includeState) {
+        body.push(REPORT_MARKER, '');
+
+        if (incomplete) {
+            body.push(INCOMPLETE_MARKER, '');
+        } else if (tracking?.stateMarker) {
+            body.push(tracking.stateMarker, '');
+        }
     }
 
     body.push(
@@ -573,11 +625,25 @@ export function buildReport({
         ''
     );
 
+    if (!incomplete && tracking?.enabled) {
+        const stats = formatTrackingStats(tracking.stats);
+
+        if (stats) {
+            body.push(stats, '');
+        }
+    }
+
     const availableLength =
         MAX_COMMENT_LENGTH -
         body.join('\n').length -
         footer.length -
         512;
+
+    if (availableLength < 0) {
+        throw new Error(
+            'Tracking state exceeds the maximum report size.'
+        );
+    }
 
     const errorBudget = warnings > 0
         ? Math.floor(availableLength * 0.75)
@@ -588,7 +654,8 @@ export function buildReport({
         severity: 'error',
         icon: '🔴',
         commit,
-        availableLength: errorBudget
+        availableLength: errorBudget,
+        tracking
     });
 
     if (errorSection) {
@@ -603,7 +670,8 @@ export function buildReport({
         severity: 'warning',
         icon: '🟡',
         commit,
-        availableLength: warningBudget
+        availableLength: warningBudget,
+        tracking
     });
 
     if (warningSection) {
@@ -616,7 +684,15 @@ export function buildReport({
         footer
     );
 
-    return body.join('\n');
+    const markdown = body.join('\n');
+
+    if (markdown.length > MAX_COMMENT_LENGTH) {
+        throw new Error(
+            'The generated report exceeds the maximum comment size.'
+        );
+    }
+
+    return markdown;
 }
 
 function canPublishComment() {
@@ -639,12 +715,25 @@ function canPublishComment() {
     return true;
 }
 
+async function isCurrentCommit(client, commit) {
+    const { owner, repo } = github.context.repo;
+    const pr = github.context.payload.pull_request;
+
+    const { data } = await client.rest.pulls.get({
+        owner,
+        repo,
+        pull_number: pr.number
+    });
+
+    return data.state === 'open' &&
+        data.head.sha === commit;
+}
+
 async function publishComment({
     client,
     markdown
 }) {
     const { owner, repo } = github.context.repo;
-
     const pr = github.context.payload.pull_request;
 
     const { data: comment } =
@@ -655,7 +744,9 @@ async function publishComment({
             body: markdown
         });
 
-    core.info(`Published BrazierLint report: ${comment.html_url}`);
+    core.info(
+        `Published BrazierLint report: ${comment.html_url}`
+    );
 
     return comment;
 }
@@ -665,7 +756,9 @@ async function publishSummary(markdown) {
         .addRaw(markdown)
         .write();
 
-    core.info('GitHub Actions summary published successfully.');
+    core.info(
+        'GitHub Actions summary published successfully.'
+    );
 }
 
 function setReportOutputs({
@@ -680,6 +773,146 @@ function setReportOutputs({
     core.setOutput('files-checked', filesChecked);
     core.setOutput('errors', errors);
     core.setOutput('warnings', warnings);
+}
+
+function checkAnalysisResult({
+    result,
+    analysisResult,
+    failOnWarnings,
+    matrix
+}) {
+    if (matrix.include.length === 0) {
+        return analysisResult === 'skipped' ||
+            analysisResult === 'success';
+    }
+
+    if (analysisResult === 'success') {
+        return true;
+    }
+
+    const expectedFailure =
+        result.errors > 0 ||
+        (failOnWarnings && result.warnings > 0);
+
+    return analysisResult === 'failure' && expectedFailure;
+}
+
+async function prepareTracking({
+    client,
+    token,
+    report
+}) {
+    if (!client || report.incomplete) {
+        return null;
+    }
+
+    try {
+        return await createTracking({
+            client,
+            token,
+            diagnostics: report.diagnostics,
+            commit: report.commit,
+            incomplete: report.incomplete
+        });
+    } catch (error) {
+        core.warning(
+            `Unable to initialize review tracking: ${error.message}`
+        );
+
+        return {
+            enabled: false,
+            outdated: false,
+            stats: null,
+            stateMarker: INCOMPLETE_MARKER
+        };
+    }
+}
+
+async function publishPullRequestReport({
+    client,
+    report,
+    tracking
+}) {
+    if (tracking?.outdated ||
+        !await isCurrentCommit(client, report.commit)) {
+        core.info(
+            'Skipping publication for an outdated pull request commit.'
+        );
+
+        return;
+    }
+
+    let synchronizationFailed = false;
+
+    if (!report.incomplete && tracking?.enabled) {
+        const synchronization = await tracking.synchronize();
+
+        if (synchronization.outdated) {
+            core.info(
+                'The pull request changed during synchronization.'
+            );
+
+            return;
+        }
+
+        if (synchronization.failed > 0) {
+            synchronizationFailed = true;
+
+            core.warning(
+                'Some review threads could not be synchronized. ' +
+                'The previous tracking state will be preserved.'
+            );
+        }
+    }
+
+    if (!await isCurrentCommit(client, report.commit)) {
+        core.info(
+            'The pull request changed before report publication.'
+        );
+
+        return;
+    }
+
+    const commentTracking = synchronizationFailed
+        ? {
+            ...tracking,
+            stateMarker: INCOMPLETE_MARKER
+        }
+        : tracking;
+
+    const markdown = buildReport({
+        ...report,
+        tracking: commentTracking,
+        includeState: true
+    });
+
+    await publishComment({
+        client,
+        markdown
+    });
+
+    if (report.incomplete ||
+        synchronizationFailed ||
+        !tracking?.enabled) {
+        return;
+    }
+
+    if (tracking.reviewDiagnostics.length === 0) {
+        core.info(
+            'No new inline review comments are required.'
+        );
+
+        return;
+    }
+
+    await publishReview({
+        client,
+        diagnostics: tracking.reviewDiagnostics,
+        version: report.version,
+        commit: report.commit,
+        escapeMarkdown,
+        createReviewMarker: tracking.createReviewMarker
+    });
 }
 
 export async function publishReport() {
@@ -734,15 +967,13 @@ export async function publishReport() {
             version
         });
 
-        if (matrix.include.length > 0) {
-            const expectedFailure =
-                result.errors > 0 ||
-                (failOnWarnings && result.warnings > 0);
-
-            if (analysisResult !== 'success' &&
-                !(analysisResult === 'failure' && expectedFailure)) {
-                result.incomplete = true;
-            }
+        if (!checkAnalysisResult({
+            result,
+            analysisResult,
+            failOnWarnings,
+            matrix
+        })) {
+            result.incomplete = true;
         }
 
         core.info(`Files checked: ${result.filesChecked}`);
@@ -766,27 +997,36 @@ export async function publishReport() {
 
     setReportOutputs(report);
 
-    const markdown = buildReport(report);
+    const client = canPublishComment()
+        ? github.getOctokit(token)
+        : null;
 
-    await publishSummary(markdown);
+    const tracking = await prepareTracking({
+        client,
+        token,
+        report
+    });
 
-    if (canPublishComment()) {
-        const client = github.getOctokit(token);
+    if (!tracking?.enabled) {
+        core.setOutput('new-issues', 0);
+        core.setOutput('resolved-issues', 0);
+        core.setOutput('remaining-issues', 0);
+    }
 
-        await publishComment({
+    const summary = buildReport({
+        ...report,
+        tracking,
+        includeState: false
+    });
+
+    await publishSummary(summary);
+
+    if (client) {
+        await publishPullRequestReport({
             client,
-            markdown
+            report,
+            tracking
         });
-
-        if (!result.incomplete) {
-            await publishReview({
-                client,
-                diagnostics: result.diagnostics,
-                version,
-                commit,
-                escapeMarkdown
-            });
-        }
     } else {
         core.info(
             'Pull request comments are unavailable for this workflow run.'
@@ -809,5 +1049,8 @@ export async function publishReport() {
         core.info('BrazierLint checks passed.');
     }
 
-    return report;
+    return {
+        ...report,
+        tracking: tracking?.stats ?? null
+    };
 }

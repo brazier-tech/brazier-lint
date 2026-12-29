@@ -25,6 +25,14 @@ on:
         type: boolean
         default: false
 
+  pull_request:
+    branches:
+      - master
+    types:
+      - opened
+      - synchronize
+      - reopened
+
 permissions:
   contents: read
   actions: read
@@ -33,7 +41,7 @@ env:
   SOURCE_DIRECTORY: brazier-lint
 
 jobs:
-  detect:
+    detect:
     name: Detect source files
     runs-on: ubuntu-latest
 
@@ -48,6 +56,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
         with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
           fetch-depth: 0
           persist-credentials: false
 
@@ -56,10 +65,10 @@ jobs:
         uses: ./
         with:
           mode: detect
-          version: ${{ inputs.version }}
+          version: ${{ inputs.version || 'latest' }}
           source-directory: ${{ env.SOURCE_DIRECTORY }}
-          changed-only: false
-          default-platform: ${{ inputs.platform }}
+          changed-only: ${{ github.event_name == 'pull_request' }}
+          default-platform: ${{ inputs.platform || 'linux-x64' }}
           linux-paths: 'src/platform/Linux/**'
           windows-paths: 'src/platform/Windows/**'
           macos-paths: 'src/platform/MacOS/**'
@@ -73,54 +82,62 @@ jobs:
           HAS_FILES: ${{ steps.detect.outputs.has-files }}
           FILE_COUNT: ${{ steps.detect.outputs.file-count }}
           COMMIT_SHA: ${{ steps.detect.outputs.commit-sha }}
-          PLATFORM: ${{ inputs.platform }}
+          EXPECTED_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          PLATFORM: ${{ inputs.platform || 'linux-x64' }}
         run: |
           set -euo pipefail
 
           echo "Version: $VERSION"
           echo "Files detected: $FILE_COUNT"
           echo "Commit: $COMMIT_SHA"
-          echo "Platform: $PLATFORM"
 
           echo "Generated matrix:"
           jq . <<< "$MATRIX"
-
-          if [[ "$HAS_FILES" != "true" ]]; then
-            echo "::error::No C++ source files were detected."
-            exit 1
-          fi
-
-          if [[ ! "$FILE_COUNT" =~ ^[1-9][0-9]*$ ]]; then
-            echo "::error::Invalid file count."
-            exit 1
-          fi
 
           if [[ ! "$VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
             echo "::error::Invalid BrazierLint version."
             exit 1
           fi
 
-          if [[ "$COMMIT_SHA" != "$GITHUB_SHA" ]]; then
+          if [[ "$COMMIT_SHA" != "$EXPECTED_SHA" ]]; then
             echo "::error::Commit SHA mismatch."
             exit 1
           fi
 
+          if [[ ! "$FILE_COUNT" =~ ^[0-9]+$ ]]; then
+            echo "::error::Invalid file count."
+            exit 1
+          fi
+
+          if [[ "$HAS_FILES" != "true" ]]; then
+            if [[ "$GITHUB_EVENT_NAME" != "pull_request" ]]; then
+              echo "::error::No C++ source files were detected."
+              exit 1
+            fi
+
+            echo 'matrix={"include":[]}' >> "$GITHUB_OUTPUT"
+            echo "No C++ files changed."
+
+            exit 0
+          fi
+
           jq -e --argjson count "$FILE_COUNT" '
-            ([.include[].fileCount] | add) == $count and
-            ([.include[].platform] | sort) == ["linux-x64", "macos-arm64", "windows-x64"]
+            ([.include[].fileCount] | add) == $count
           ' <<< "$MATRIX" > /dev/null
 
-          selected=$(jq -ce --arg platform "$PLATFORM" '
-            {include: [.include[] | select(.platform == $platform)]}
-            | select((.include | length) == 1 and
-                     .include[0].fileCount > 0 and
-                     (.include[0].inputArtifact | length) > 0)
-          ' <<< "$MATRIX")
+          if [[ "$GITHUB_EVENT_NAME" == "pull_request" ]]; then
+            selected=$(jq -c . <<< "$MATRIX")
+          else
+            selected=$(jq -ce --arg platform "$PLATFORM" '
+              {include: [.include[] | select(.platform == $platform)]}
+              | select((.include | length) == 1 and
+                       .include[0].fileCount > 0 and
+                       (.include[0].inputArtifact | length) > 0)
+            ' <<< "$MATRIX")
+          fi
 
           echo "matrix=$selected" >> "$GITHUB_OUTPUT"
           echo "Selected matrix: $selected"
-
-          echo "Detection completed successfully."
 
   analyze:
     name: Analyze ${{ matrix.platform }}
@@ -263,8 +280,8 @@ jobs:
           input-artifact: ${{ matrix.inputArtifact }}
           source-directory: ${{ env.SOURCE_DIRECTORY }}
           compilation-database: brazier-lint/out/build
-          changed-only: false
-          fail-on-warnings: ${{ inputs.fail-on-warnings }}
+          changed-only: ${{ github.event_name == 'pull_request' }}
+          fail-on-warnings: ${{ inputs.fail-on-warnings || false }}      
       
       - name: Verify analysis results
         if: always() && steps.analyze.outcome != 'skipped'
@@ -323,6 +340,10 @@ jobs:
 
     runs-on: ubuntu-latest
 
+    concurrency:
+      group: brazier-lint-report-${{ github.repository }}-${{ github.event.pull_request.number || github.run_id }}
+      cancel-in-progress: false
+
     permissions:
       contents: read
       actions: read
@@ -344,4 +365,4 @@ jobs:
           matrix: ${{ needs.detect.outputs.matrix }}
           detection-result: ${{ needs.detect.result }}
           analysis-result: ${{ needs.analyze.result }}
-          fail-on-warnings: ${{ inputs.fail-on-warnings }}
+          fail-on-warnings: ${{ inputs.fail-on-warnings || false }}
