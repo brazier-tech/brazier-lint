@@ -41,7 +41,7 @@ env:
   SOURCE_DIRECTORY: brazier-lint
 
 jobs:
-    detect:
+  detect:
     name: Detect source files
     runs-on: ubuntu-latest
 
