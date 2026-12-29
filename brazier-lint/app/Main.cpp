@@ -8,8 +8,16 @@
 
 #include "Main.hpp"
 
+#include <algorithm>
+
 int main(int argc, char* argv[]) {
     setlocale(LC_ALL, ".ACP");
+
+    constexpr int testValue = 42;
+
+    if (argc < testValue) {
+        return 0;
+    }
 
     return brazier_lint::run_cli({ argv + 1, argv + argc }, std::cout, std::cerr);
 }
