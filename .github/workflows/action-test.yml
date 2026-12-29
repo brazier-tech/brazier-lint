@@ -255,6 +255,39 @@ jobs:
           compilation-database: brazier-lint/out/build
           changed-only: false
           fail-on-warnings: ${{ inputs.fail-on-warnings }}
+      
+      - name: Debug Clang resource directory
+        if: always() && runner.os == 'Linux' && steps.analyze.outcome == 'failure'
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          echo "BrazierLint executable: $BRAZIER_LINT_EXE"
+
+          INSTALL_DIR="$(dirname "$(dirname "$BRAZIER_LINT_EXE")")"
+
+          echo "Installation directory: $INSTALL_DIR"
+
+          echo "Available Clang resource directories:"
+          ls -la "$INSTALL_DIR/lib/clang"
+
+          echo "Searching for stddef.h:"
+          find "$INSTALL_DIR" -name stddef.h
+
+          RESOURCE_DIR="$INSTALL_DIR/lib/clang/23"
+
+          if [[ ! -f "$RESOURCE_DIR/include/stddef.h" ]]; then
+            echo "::error::Clang builtin headers are missing."
+            exit 1
+          fi
+
+          echo "Resource directory: $RESOURCE_DIR"
+
+          "$BRAZIER_LINT_EXE" \
+            --file brazier-lint/app/Main.cpp \
+            -p brazier-lint/out/build \
+            -- \
+            "-resource-dir=$RESOURCE_DIR"
 
       - name: Verify analysis results
         if: always() && steps.analyze.outcome != 'skipped'
