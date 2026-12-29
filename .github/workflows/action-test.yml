@@ -1,0 +1,306 @@
+name: Test BrazierLint Action
+
+on:
+  workflow_dispatch:
+    inputs:
+      platform:
+        description: 'Analysis platform'
+        required: true
+        type: choice
+        default: linux-x64
+        options:
+          - linux-x64
+          - windows-x64
+          - macos-arm64
+
+      version:
+        description: 'BrazierLint version'
+        required: true
+        type: string
+        default: latest
+
+      fail-on-warnings:
+        description: 'Fail on warnings'
+        required: true
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  actions: read
+
+env:
+  SOURCE_DIRECTORY: brazier-lint
+
+jobs:
+  detect:
+    name: Detect source files
+    runs-on: ubuntu-latest
+
+    outputs:
+      version: ${{ steps.detect.outputs.version }}
+      matrix: ${{ steps.detect.outputs.matrix }}
+      has-files: ${{ steps.detect.outputs.has-files }}
+      file-count: ${{ steps.detect.outputs.file-count }}
+      commit-sha: ${{ steps.detect.outputs.commit-sha }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Detect C++ source files
+        id: detect
+        uses: ./
+        with:
+          mode: detect
+          version: ${{ inputs.version }}
+          source-directory: ${{ env.SOURCE_DIRECTORY }}
+          changed-only: false
+          default-platform: ${{ inputs.platform }}
+
+      - name: Verify detection results
+        shell: bash
+        env:
+          VERSION: ${{ steps.detect.outputs.version }}
+          MATRIX: ${{ steps.detect.outputs.matrix }}
+          HAS_FILES: ${{ steps.detect.outputs.has-files }}
+          FILE_COUNT: ${{ steps.detect.outputs.file-count }}
+          COMMIT_SHA: ${{ steps.detect.outputs.commit-sha }}
+          PLATFORM: ${{ inputs.platform }}
+        run: |
+          set -euo pipefail
+
+          echo "Version: $VERSION"
+          echo "Files detected: $FILE_COUNT"
+          echo "Commit: $COMMIT_SHA"
+          echo "Platform: $PLATFORM"
+
+          echo "Generated matrix:"
+          jq . <<< "$MATRIX"
+
+          if [[ "$HAS_FILES" != "true" ]]; then
+            echo "::error::No C++ source files were detected."
+            exit 1
+          fi
+
+          if [[ ! "$FILE_COUNT" =~ ^[1-9][0-9]*$ ]]; then
+            echo "::error::Invalid file count."
+            exit 1
+          fi
+
+          if [[ ! "$VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Invalid BrazierLint version."
+            exit 1
+          fi
+
+          if [[ "$COMMIT_SHA" != "$GITHUB_SHA" ]]; then
+            echo "::error::Commit SHA mismatch."
+            exit 1
+          fi
+
+          jq -e \
+            --arg platform "$PLATFORM" \
+            --argjson count "$FILE_COUNT" \
+            '.include | length == 1 and
+              .[0].platform == $platform and
+              .[0].fileCount == $count and
+              (.[0].inputArtifact | length > 0)' \
+            <<< "$MATRIX" > /dev/null
+
+          echo "Detection completed successfully."
+
+  analyze:
+    name: Analyze ${{ matrix.platform }}
+    needs: detect
+
+    if: needs.detect.outputs.has-files == 'true'
+
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.detect.outputs.matrix) }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.detect.outputs.commit-sha }}
+          persist-credentials: false
+
+      - name: Setup vcpkg
+        uses: lukka/run-vcpkg@v11
+        with:
+          vcpkgDirectory: '${{ github.workspace }}/vcpkg'
+          vcpkgJsonGlob: 'brazier-lint/vcpkg.json'
+
+      - name: Set VCPKG_ROOT
+        shell: bash
+        run: |
+          echo "VCPKG_ROOT=${{ github.workspace }}/vcpkg" >> "$GITHUB_ENV"
+
+      - name: Install Homebrew LLVM
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          test "$(uname -m)" = arm64
+
+          brew install llvm
+
+          echo "SDKROOT=$(xcrun --sdk macosx --show-sdk-path)" >> "$GITHUB_ENV"
+
+      - name: Cache extracted LLVM SDK
+        if: runner.os != 'macOS'
+        uses: actions/cache@v4
+        with:
+          path: |
+            brazier-lint/out/build/_deps/*/.verified
+            brazier-lint/out/build/_deps/*/include
+            brazier-lint/out/build/_deps/*/lib
+            brazier-lint/out/build/_deps/*/bin
+          key: llvm-${{ matrix.platform }}-${{ hashFiles('brazier-lint/cmake/DownloadClang.cmake', runner.os == 'Windows' && 'brazier-lint/cmake/WindowsClang.cmake' || 'brazier-lint/cmake/LinuxClang.cmake') }}
+
+      - name: Cache vcpkg binaries
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/vcpkg-cache
+          key: vcpkg-${{ matrix.runner }}-${{ hashFiles('brazier-lint/vcpkg.json', 'brazier-lint/cmake/triplets/*.cmake') }}
+
+      - name: Generate compilation database
+        shell: pwsh
+        working-directory: brazier-lint
+        env:
+          VCPKG_DEFAULT_BINARY_CACHE: ${{ runner.temp }}/vcpkg-cache
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+
+          New-Item -ItemType Directory -Force `
+            $env:VCPKG_DEFAULT_BINARY_CACHE | Out-Null
+
+          [string[]]$platform = @()
+
+          if ($IsWindows) {
+            $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" `
+              -latest `
+              -products '*' `
+              -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 `
+              -property installationPath
+
+            if (!$vs) {
+              throw "Visual Studio installation not found."
+            }
+
+            & "$vs\Common7\Tools\Launch-VsDevShell.ps1" `
+              -Arch amd64 `
+              -HostArch amd64 `
+              -SkipAutomaticLocation
+
+            "INCLUDE=$env:INCLUDE" >> $env:GITHUB_ENV
+            "LIB=$env:LIB" >> $env:GITHUB_ENV
+
+            $platform = @(
+              '-DCMAKE_CXX_COMPILER=cl.exe'
+            )
+          } elseif ($IsMacOS) {
+            $platform = @(
+              '-DCMAKE_CXX_COMPILER=clang++'
+              '-DCMAKE_OSX_ARCHITECTURES=arm64'
+              '-DVCPKG_TARGET_TRIPLET=arm64-osx'
+            )
+          } else {
+            $platform = @(
+              '-DCMAKE_CXX_COMPILER=g++-12'
+            )
+          }
+
+          cmake -S . -B out/build -G Ninja `
+            @platform `
+            -DCMAKE_BUILD_TYPE=Release `
+            -DCMAKE_EXPORT_COMPILE_COMMANDS=ON `
+            -DBUILD_TESTS=ON `
+            -DBUILD_APP=ON `
+            "-DCMAKE_TOOLCHAIN_FILE=$env:VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake"
+
+          $database = 'out/build/compile_commands.json'
+
+          if (!(Test-Path $database)) {
+            throw "Compilation database was not generated."
+          }
+
+          $commands = @(Get-Content $database -Raw | ConvertFrom-Json)
+
+          if ($commands.Count -eq 0) {
+            throw "Compilation database is empty."
+          }
+
+          Write-Host "Compilation database generated successfully."
+          Write-Host "Compilation commands: $($commands.Count)"
+
+      - name: Run BrazierLint
+        id: analyze
+        uses: ./
+        with:
+          mode: analyze
+          version: ${{ needs.detect.outputs.version }}
+          platform: ${{ matrix.platform }}
+          input-artifact: ${{ matrix.inputArtifact }}
+          source-directory: ${{ env.SOURCE_DIRECTORY }}
+          compilation-database: brazier-lint/out/build
+          changed-only: false
+          fail-on-warnings: ${{ inputs.fail-on-warnings }}
+
+      - name: Verify analysis results
+        if: always() && steps.analyze.outcome != 'skipped'
+        shell: pwsh
+        env:
+          EXPECTED_FILES: ${{ matrix.fileCount }}
+          FILES_CHECKED: ${{ steps.analyze.outputs.files-checked }}
+          ERRORS: ${{ steps.analyze.outputs.errors }}
+          WARNINGS: ${{ steps.analyze.outputs.warnings }}
+          VERSION: ${{ steps.analyze.outputs.version }}
+          EXPECTED_VERSION: ${{ needs.detect.outputs.version }}
+          REPORT_ARTIFACT: ${{ steps.analyze.outputs.report-artifact }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+
+          if (!$env:REPORT_ARTIFACT) {
+            throw "Analysis report artifact was not generated."
+          }
+
+          if ($env:VERSION -ne $env:EXPECTED_VERSION) {
+            throw "BrazierLint version mismatch."
+          }
+
+          if ($env:FILES_CHECKED -ne $env:EXPECTED_FILES) {
+            throw "The number of analyzed files does not match the detected file count."
+          }
+
+          if ($env:ERRORS -notmatch '^\d+$' -or
+              $env:WARNINGS -notmatch '^\d+$') {
+            throw "Invalid diagnostic counters."
+          }
+
+          Write-Host "BrazierLint version: $env:VERSION"
+          Write-Host "Files checked: $env:FILES_CHECKED"
+          Write-Host "Errors: $env:ERRORS"
+          Write-Host "Warnings: $env:WARNINGS"
+          Write-Host "Report artifact: $env:REPORT_ARTIFACT"
+
+          @"
+          ## BrazierLint Action Test
+
+          | Metric | Value |
+          |---|---:|
+          | Version | $env:VERSION |
+          | Files checked | $env:FILES_CHECKED |
+          | Errors | $env:ERRORS |
+          | Warnings | $env:WARNINGS |
+
+          "@ >> $env:GITHUB_STEP_SUMMARY
