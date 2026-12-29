@@ -314,3 +314,34 @@ jobs:
           | Warnings | $env:WARNINGS |
 
           "@ >> $env:GITHUB_STEP_SUMMARY
+  report:
+    name: Publish BrazierLint report
+
+    needs: [detect, analyze]
+
+    if: always() && !cancelled()
+
+    runs-on: ubuntu-latest
+
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: write
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.base.sha || github.sha }}
+          persist-credentials: false
+
+      - name: Publish analysis report
+        id: report
+        uses: ./
+        with:
+          mode: report
+          version: ${{ needs.detect.outputs.version }}
+          matrix: ${{ needs.detect.outputs.matrix }}
+          detection-result: ${{ needs.detect.result }}
+          analysis-result: ${{ needs.analyze.result }}
+          fail-on-warnings: ${{ inputs.fail-on-warnings }}

@@ -1,9 +1,8 @@
 import * as core from '@actions/core';
 
-import {
-    detectFiles,
-    analyzeFiles
-} from './analyzer.js';
+import {detectFiles, analyzeFiles} from './analyzer.js';
+
+import { publishReport } from './report.js';
 
 const MODES = Object.freeze({
     DETECT: 'detect',
@@ -36,7 +35,8 @@ async function main() {
             break;
 
         case MODES.REPORT:
-            throw new Error('Reporting mode is not implemented yet.');
+            await publishReport();
+            break;
     }
 }
 
