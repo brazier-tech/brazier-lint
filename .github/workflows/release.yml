@@ -109,7 +109,6 @@ jobs:
             $library = if ($IsMacOS) { './lib/libclang*.dylib' } else { './lib/libclang.so' }
           }
           $license = (Get-Content tests/License.txt -Raw).TrimEnd()
-          Set-Content "$dir/sample.cpp" @($license, '', '#include <stddef.h>')
           Set-Location $dir
           if (!(Test-Path $library -PathType Leaf) -or !(Test-Path 'lib/clang/*/include/stddef.h')) {
             throw 'Missing libclang or builtin headers'
@@ -149,9 +148,42 @@ jobs:
           if ($env:GITHUB_REF_TYPE -eq 'tag' -and $env:GITHUB_REF_NAME -cne "v$($Matches[1])") {
             throw 'Version mismatch'
           }
-          $output = & $exe --files sample.cpp 2>&1
-          $output
-          if ($output -match 'BL-CLANG' -or !($output -match 'BL-INCLUDE-EXTRA')) { throw 'Smoke test failed' }
+          $cli = (Resolve-Path $exe).Path
+          $probe = Join-Path $env:RUNNER_TEMP 'clang probe'
+          New-Item -ItemType Directory $probe | Out-Null
+          Set-Location $probe
+
+          Set-Content sample.cpp @(
+            $license
+            ''
+            '#include <stddef.h>'
+            ''
+            'static_assert(sizeof(size_t) == sizeof(void*));'
+          ) -Encoding utf8NoBOM
+
+          $command = @{
+            directory = $probe
+            file = 'sample.cpp'
+            arguments = @('clang++', '-std=c++20', '-c', 'sample.cpp')
+          }
+          ConvertTo-Json -InputObject @($command) -Depth 4 |
+            Set-Content compile_commands.json -Encoding utf8NoBOM
+
+          # Keep Clang builtin headers enabled while excluding system include directories.
+          $PSNativeCommandUseErrorActionPreference = $false
+          & $cli --file sample.cpp -p . --format json --output report.json -- -nostdlibinc
+          $status = $LASTEXITCODE
+          $PSNativeCommandUseErrorActionPreference = $true
+          if (!(Test-Path report.json)) { throw "No libclang report (exit $status)" }
+
+          $report = Get-Content report.json -Raw | ConvertFrom-Json
+          if ($status -ne 0 -or $report.files_checked -ne 1 -or $report.errors -ne 0 -or
+              $report.diagnostics.code -contains 'BL-CLANG' -or
+              $report.diagnostics.code -notcontains 'BL-INCLUDE-EXTRA') {
+            Get-Content report.json
+            throw "Bundled libclang smoke test failed (exit $status)"
+          }
+          Write-Host "Verified bundled libclang and builtin headers with $version"
 
       - uses: actions/upload-artifact@v4
         with:

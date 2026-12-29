@@ -11,7 +11,7 @@ if(CMAKE_HOST_WIN32 AND DEFINED ENV{TEMP})
         "--x-packages-root=${temp_dir}/bl-${build_id}/p")
 endif()
 
-project(brazier-lint VERSION 0.1.1 LANGUAGES CXX)
+project(brazier-lint VERSION 0.1.2 LANGUAGES CXX)
 
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 set(CMAKE_CXX_STANDARD 20)
